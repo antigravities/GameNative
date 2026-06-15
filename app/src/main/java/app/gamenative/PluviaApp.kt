@@ -28,6 +28,7 @@ import app.gamenative.utils.AppExitRecorder
 import app.gamenative.utils.ContainerMigrator
 import app.gamenative.utils.DebugReportUtils
 import app.gamenative.utils.DeviceInfo
+import app.gamenative.utils.GameSessionTimer
 import app.gamenative.utils.IntentLaunchManager
 import app.gamenative.utils.PlayIntegrity
 import app.gamenative.utils.downloader.ContainerFilesDownloader
@@ -364,6 +365,7 @@ class PluviaApp : SplitCompatApplication() {
             activeWebView = null
             ActiveGameRegistry.clear()
             SteamService.clearSuspendedGameState()
+            GameSessionTimer.endSession()
             SteamService.keepAlive = false
             SteamService.clearPlayingConflict()
             clearActiveSuspendState()

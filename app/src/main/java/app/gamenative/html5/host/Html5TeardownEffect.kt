@@ -18,6 +18,7 @@ import app.gamenative.html5.packed.PackedArchive
 import app.gamenative.html5.savesync.LocalStorageSnapshot
 import app.gamenative.html5.shim.SteamworksJsBridge
 import app.gamenative.runtime.WebViewContainer
+import app.gamenative.utils.GameSessionTimer
 import com.winlator.inputcontrols.ExternalController
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -59,6 +60,7 @@ internal fun Html5TeardownEffect(
     val currentOnResumeFromManual by rememberUpdatedState(onResumeFromManual)
     DisposableEffect(containerId) {
         Html5SessionTelemetry.sessionStarted()
+        GameSessionTimer.startSession(appId)
         val onBack: (AndroidEvent.BackPressed) -> Unit = {
             // via the activity dispatcher so NavHost pops.
             (context as? ComponentActivity)?.onBackPressedDispatcher?.onBackPressed()
@@ -106,6 +108,7 @@ internal fun Html5TeardownEffect(
             PluviaApp.events.off<AndroidEvent.KeyEvent, Boolean>(onKeyEvent)
             PluviaApp.events.off<AndroidEvent.MotionEvent, Boolean>(onMotionEvent)
             PluviaApp.events.off<AndroidEvent.BackPressed, Unit>(onBack)
+            GameSessionTimer.endSession()
             PluviaApp.inputControlsView = null
             val capturedWebView = webView
             val capturedC3Setup = c3Setup

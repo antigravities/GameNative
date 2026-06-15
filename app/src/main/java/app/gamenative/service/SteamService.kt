@@ -69,6 +69,7 @@ import app.gamenative.filedetect.GameFileDetection
 import app.gamenative.utils.ContainerUtils
 import app.gamenative.utils.DepotManifestFiles
 import app.gamenative.utils.FileUtils
+import app.gamenative.utils.GameSessionTimer
 import app.gamenative.utils.LicenseSerializer
 import app.gamenative.utils.LocaleHelper
 import app.gamenative.utils.LsfgVkManager
@@ -3416,6 +3417,7 @@ class SteamService : Service(), IChallengeUrlChanged {
          */
         @JvmStatic
         fun onGameProcessesSuspended() {
+            GameSessionTimer.onSuspended()
             val game = ActiveGameRegistry.get() ?: return
             if (suspendTimer?.isActive == true || playtimePaused) return
             suspendTimer = instance?.scope?.launch {
@@ -3434,6 +3436,7 @@ class SteamService : Service(), IChallengeUrlChanged {
         /** Called when the game processes resume; tells Steam the game is being played again if needed. */
         @JvmStatic
         fun onGameProcessesResumed() {
+            GameSessionTimer.onResumed()
             val timer = suspendTimer
             suspendTimer = null
             instance?.scope?.launch {
