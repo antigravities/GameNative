@@ -177,6 +177,7 @@ import app.gamenative.utils.protonFixes.CommonControlsV6
 import app.gamenative.utils.CustomGameScanner
 import app.gamenative.utils.DebugReportUtils
 import app.gamenative.utils.GameSessionId
+import app.gamenative.utils.GameSessionTimer
 import app.gamenative.utils.GuestOutputTail
 import app.gamenative.utils.DebugRunParams
 import app.gamenative.utils.DebugRunParamsHolder
@@ -663,7 +664,10 @@ fun XServerScreen(
     val launchCancel = remember(appId) { AtomicBoolean(false).also { launchCancelled = it } }
     val ui = remember { XServerScreenState(container, context) }
     val activity = remember(context) { BrightnessManager.findActivity(context) }
-    LaunchedEffect(appId) { GameSessionId.bind() }
+    LaunchedEffect(appId) {
+        GameSessionId.bind()
+        GameSessionTimer.startSession(appId)
+    }
 
     // Minimal UI lets the screen time out in the library, so hold it on only while a game is up.
     if (BuildConfig.MINIMAL_UI) app.gamenative.ui.screen.minimal.KeepScreenOnWhile(true)
