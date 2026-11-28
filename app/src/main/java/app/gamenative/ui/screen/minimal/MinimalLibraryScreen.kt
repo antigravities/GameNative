@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.Intent
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.DisposableEffect
 import app.gamenative.PluviaApp
 import app.gamenative.events.AndroidEvent
@@ -48,6 +50,7 @@ import app.gamenative.service.SteamService
 import app.gamenative.ui.component.dialog.ContainerConfigDialog
 import app.gamenative.ui.screen.library.appscreen.BaseAppScreen
 import app.gamenative.ui.screen.library.appscreen.applyKnownConfig
+import app.gamenative.ui.util.ContainerConfigTransfer
 import app.gamenative.ui.util.SnackbarManager
 import app.gamenative.utils.ContainerUtils
 import app.gamenative.utils.SteamGameOps
@@ -234,6 +237,25 @@ fun MinimalLibraryScreen(
         }
     }
 
+    // Game whose container config is being exported, while the file picker is open.
+    var exportConfigAppId by remember { mutableStateOf<String?>(null) }
+    val exportConfigLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        val appId = exportConfigAppId
+        exportConfigAppId = null
+        if (uri != null && appId != null) {
+            scope.launch { ContainerConfigTransfer.exportConfig(context, appId, uri) }
+        }
+    }
+
+    /** Same as the game page's "Export config": writes the container JSON to a picked file. */
+    fun exportConfig(entry: MinimalEntry) {
+        overlay = null
+        exportConfigAppId = steamAppId(entry.appId)
+        exportConfigLauncher.launch("${entry.name.ifBlank { "game" }}_config.json")
+    }
+
     val onA: () -> Unit = {
         selectedEntry?.let { e ->
             when (primaryAction(e)) {
@@ -389,6 +411,7 @@ fun MinimalLibraryScreen(
                     })
                     selectedEntry?.let { e ->
                         if (!e.orphan) add("Use known config" to { useKnownConfig(e) })
+                        if (e.installed) add("Export config" to { exportConfig(e) })
                         if (e.downloadPercent != null || e.paused || e.starting) add("Cancel download" to { confirmCancelDownload(e) })
                         if (e.installed) add("Uninstall" to { confirmUninstall(e) })
                     }
