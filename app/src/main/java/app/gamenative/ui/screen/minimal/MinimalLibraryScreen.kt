@@ -58,6 +58,7 @@ import app.gamenative.utils.SteamGameOps
 import com.skydoves.landscapist.ImageOptions
 import com.skydoves.landscapist.coil.CoilImage
 import com.winlator.container.ContainerData
+import com.winlator.core.AppUtils
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -457,6 +458,15 @@ fun MinimalLibraryScreen(
                         overlay = null
                         onChangeCollection()
                     })
+                    add("Refresh collection" to {
+                        overlay = null
+                        if (SteamService.isLoggedIn) {
+                            SteamService.requestMinimalCollectionRefresh(force = true)
+                            SnackbarManager.show("Refreshing collection…")
+                        } else {
+                            SnackbarManager.show("Can't refresh while offline")
+                        }
+                    })
                     selectedEntry?.let { e ->
                         if (!e.orphan) add("Use known config" to { useKnownConfig(e) })
                         if (e.installed) add("Import config" to { importConfig(e) })
@@ -501,6 +511,15 @@ fun MinimalLibraryScreen(
                             })
                         }
                     }
+                    add("Restart app" to {
+                        overlay = Overlay.Confirm(
+                            "Restart GameNative?\nDownloads in progress will stop.",
+                            "RESTART",
+                        ) {
+                            overlay = null
+                            AppUtils.restartApplication(context)
+                        }
+                    })
                     add("Log out" to {
                         overlay = Overlay.Confirm("Log out of Steam?", "LOG OUT") {
                             overlay = null
