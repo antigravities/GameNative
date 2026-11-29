@@ -49,6 +49,7 @@ import app.gamenative.data.MinimalSyncProgress
 import app.gamenative.service.SteamService
 import app.gamenative.ui.component.dialog.ContainerConfigDialog
 import app.gamenative.ui.screen.library.appscreen.BaseAppScreen
+import app.gamenative.ui.screen.library.appscreen.KnownConfigInstallState
 import app.gamenative.ui.screen.library.appscreen.applyKnownConfig
 import app.gamenative.ui.util.ContainerConfigTransfer
 import app.gamenative.ui.util.SnackbarManager
@@ -84,6 +85,9 @@ private sealed interface Overlay {
 
     /** Fetching + applying the known (community best) config; shows component install progress. */
     data class KnownConfig(val entry: MinimalEntry) : Overlay
+
+    /** Applying an imported config file; shows component install progress. */
+    data class ImportConfig(val entry: MinimalEntry) : Overlay
 }
 
 private fun steamAppId(gameId: Int) = "${GameSource.STEAM.name}_$gameId"
@@ -256,6 +260,50 @@ fun MinimalLibraryScreen(
         exportConfigLauncher.launch("${entry.name.ifBlank { "game" }}_config.json")
     }
 
+    // Game whose config is being imported, while the file picker is open.
+    var importConfigEntry by remember { mutableStateOf<MinimalEntry?>(null) }
+    val importConfigLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        val entry = importConfigEntry
+        importConfigEntry = null
+        if (uri == null || entry == null) return@rememberLauncherForActivityResult
+        val appId = steamAppId(entry.appId)
+        // Shares the known-config "missing components" prompt below.
+        knownConfigAppId = appId
+        overlay = Overlay.ImportConfig(entry)
+        scope.launch {
+            try {
+                ContainerConfigTransfer.importConfig(
+                    context = context,
+                    appId = appId,
+                    uri = uri,
+                    onInstallStateChange = { visible, progress, label ->
+                        scope.launch(Dispatchers.Main.immediate) {
+                            if (visible) {
+                                BaseAppScreen.showKnownConfigInstallState(
+                                    entry.appId,
+                                    KnownConfigInstallState(visible = true, progress = progress, label = label),
+                                )
+                            } else {
+                                BaseAppScreen.hideKnownConfigInstallState(entry.appId)
+                            }
+                        }
+                    },
+                )
+            } finally {
+                overlay = null
+            }
+        }
+    }
+
+    /** Same as the game page's "Import config": applies a picked config JSON to the container. */
+    fun importConfig(entry: MinimalEntry) {
+        overlay = null
+        importConfigEntry = entry
+        importConfigLauncher.launch(arrayOf("application/json", "text/json", "text/plain"))
+    }
+
     val onA: () -> Unit = {
         selectedEntry?.let { e ->
             when (primaryAction(e)) {
@@ -411,6 +459,7 @@ fun MinimalLibraryScreen(
                     })
                     selectedEntry?.let { e ->
                         if (!e.orphan) add("Use known config" to { useKnownConfig(e) })
+                        if (e.installed) add("Import config" to { importConfig(e) })
                         if (e.installed) add("Export config" to { exportConfig(e) })
                         if (e.downloadPercent != null || e.paused || e.starting) add("Cancel download" to { confirmCancelDownload(e) })
                         if (e.installed) add("Uninstall" to { confirmUninstall(e) })
@@ -504,6 +553,14 @@ fun MinimalLibraryScreen(
                     MinUiBusy("Installing ${install.label}…", progress = install.progress)
                 } else {
                     MinUiBusy("Applying known config for ${o.entry.name}…", progress = -1f)
+                }
+            }
+            is Overlay.ImportConfig -> {
+                val install = BaseAppScreen.getKnownConfigInstallState(o.entry.appId)
+                if (install?.visible == true) {
+                    MinUiBusy("Installing ${install.label}…", progress = install.progress)
+                } else {
+                    MinUiBusy("Importing config for ${o.entry.name}…", progress = -1f)
                 }
             }
             is Overlay.Config -> ContainerConfigDialog(
