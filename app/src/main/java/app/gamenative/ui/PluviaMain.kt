@@ -131,6 +131,7 @@ import app.gamenative.ui.model.FirstGameFollowUp
 import app.gamenative.ui.model.MainViewModel
 import app.gamenative.ui.screen.DebugPaywallScreen
 import app.gamenative.ui.screen.HomeScreen
+import app.gamenative.ui.screen.minimal.MinUiBootingSplash
 import app.gamenative.ui.screen.minimal.MinUiLoadingDialog
 import app.gamenative.ui.screen.minimal.MinUiMessageDialog
 import app.gamenative.ui.screen.minimal.MinimalHome
@@ -2235,15 +2236,24 @@ fun PluviaMain(
             }
 
             Box(modifier = Modifier.zIndex(10f)) {
-                BootingSplash(
-                    visible = state.showBootingSplash,
-                    text = state.bootingSplashText,
-                    progress = state.bootingSplashProgress,
-                    heroImageUrl = state.bootingSplashHeroImageUrl,
-                    bootAd = state.bootAd,
-                    onAbort = { viewModel.abortBoot() },
-                    onDismissAd = { optOut -> viewModel.dismissBootAd(optOut) },
-                )
+                if (BuildConfig.MINIMAL_UI) {
+                    MinUiBootingSplash(
+                        visible = state.showBootingSplash,
+                        text = state.bootingSplashText,
+                        progress = state.bootingSplashProgress,
+                        onAbort = { viewModel.abortBoot() },
+                    )
+                } else {
+                    BootingSplash(
+                        visible = state.showBootingSplash,
+                        text = state.bootingSplashText,
+                        progress = state.bootingSplashProgress,
+                        heroImageUrl = state.bootingSplashHeroImageUrl,
+                        bootAd = state.bootAd,
+                        onAbort = { viewModel.abortBoot() },
+                        onDismissAd = { optOut -> viewModel.dismissBootAd(optOut) },
+                    )
+                }
             }
 
             // Connection status banner (overlay) - dismissible so users can access navigation
