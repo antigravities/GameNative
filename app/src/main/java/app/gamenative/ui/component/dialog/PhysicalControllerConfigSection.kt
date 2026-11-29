@@ -137,7 +137,10 @@ internal fun PhysicalControllerConfigSection(
             ButtonConfig(context.getString(R.string.button_a), KeyEvent.KEYCODE_BUTTON_A),
             ButtonConfig(context.getString(R.string.button_b), KeyEvent.KEYCODE_BUTTON_B),
             ButtonConfig(context.getString(R.string.button_x), KeyEvent.KEYCODE_BUTTON_X),
-            ButtonConfig(context.getString(R.string.button_y), KeyEvent.KEYCODE_BUTTON_Y)
+            ButtonConfig(context.getString(R.string.button_y), KeyEvent.KEYCODE_BUTTON_Y),
+            // Extra face buttons some handhelds expose (e.g. Retroid Pocket's C and Z).
+            ButtonConfig(context.getString(R.string.button_c), KeyEvent.KEYCODE_BUTTON_C),
+            ButtonConfig(context.getString(R.string.button_z), KeyEvent.KEYCODE_BUTTON_Z)
         )
     }
 
