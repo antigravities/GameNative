@@ -63,6 +63,8 @@ import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.gamenative.utils.LaunchSkip
 
 /*
  * Full-screen MinUI overlays. Render them as a SIBLING of the screen's key-handling root (not
@@ -210,6 +212,28 @@ fun MinUiBusy(message: String, progress: Float? = null) {
             .focusable(),
     ) {
         MinUiBusyContent(message, progress)
+    }
+}
+
+/**
+ * MinUI replacement for BootingSplash (the "Launching game..." screen over the XServer). Same
+ * look as [MinUiBusy]; B BACK aborts the boot and A SKIP appears while a skip is offered. The
+ * pills are tap targets: during boot the XServer takes controller keys before Compose does.
+ */
+@Composable
+fun MinUiBootingSplash(visible: Boolean, text: String, progress: Float, onAbort: (() -> Unit)?) {
+    if (!visible) return
+    val m = rememberMinUiMetrics()
+    val skip = LaunchSkip.action.collectAsStateWithLifecycle().value
+    MinUiScrim {
+        Box(Modifier.fillMaxSize()) {
+            MinUiBusyContent(text, progress)
+            MinUiHintBar(
+                left = listOfNotNull(onAbort?.let { MinUiHint("B", "BACK", it) }),
+                right = listOfNotNull(skip?.let { MinUiHint("A", "SKIP", it) }),
+                modifier = Modifier.align(Alignment.BottomCenter).height(m.rowHeight),
+            )
+        }
     }
 }
 
