@@ -4741,6 +4741,9 @@ private fun setupXEnvironment(
                 }
             }
         }
+        // A line break pasted or typed into the arguments field would otherwise reach the game as
+        // part of its last argument (e.g. a path ending in "\n"), so fold line breaks into spaces.
+        finalExecArgs = finalExecArgs.replace(Regex("\\s*[\\r\\n]+\\s*"), " ").trim()
 
         gameExecutable = "wine explorer /desktop=shell," + xServer.screenInfo + " " +
             getWineStartCommand(context, appId, container, bootToContainer, testGraphics, appLaunchInfo, envVars, guestProgramLauncherComponent, gameSource, offline) +
