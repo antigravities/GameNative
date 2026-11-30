@@ -10,6 +10,7 @@ import app.gamenative.PrefManager
 import app.gamenative.R
 import com.winlator.box86_64.Box86_64PresetManager
 import com.winlator.container.Container
+import com.winlator.container.ContainerData
 import com.winlator.contents.ContentProfile
 import com.winlator.core.DefaultVersion
 import com.winlator.core.GPUInformation
@@ -23,7 +24,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -334,6 +337,36 @@ object BestConfigService {
         return filteredJson
     }
 
+    /**
+     * Container fields that "keep my driver and Proton" leaves alone: the GPU driver, plus the
+     * Wine/Proton build and the x86 emulator that has to match it.
+     */
+    val RUNTIME_KEYS = listOf(
+        "graphicsDriver",
+        "graphicsDriverVersion",
+        "graphicsDriverConfig",
+        "containerVariant",
+        "wineVersion",
+        "emulator",
+        "fexcoreVersion",
+        "box64Version",
+    )
+
+    /** [configJson] with every [RUNTIME_KEYS] field replaced by [current]'s value. */
+    fun withRuntimeOf(configJson: JsonObject, current: ContainerData): JsonObject {
+        val runtime = mapOf(
+            "graphicsDriver" to current.graphicsDriver,
+            "graphicsDriverVersion" to current.graphicsDriverVersion,
+            "graphicsDriverConfig" to current.graphicsDriverConfig,
+            "containerVariant" to current.containerVariant,
+            "wineVersion" to current.wineVersion,
+            "emulator" to current.emulator,
+            "fexcoreVersion" to current.fexcoreVersion,
+            "box64Version" to current.box64Version,
+        )
+        return JsonObject(configJson + runtime.mapValues { JsonPrimitive(it.value) })
+    }
+
     private fun prepareConfigForApplication(
         context: Context,
         configJson: JsonObject,
@@ -341,15 +374,20 @@ object BestConfigService {
         storeMatch: Boolean = true,
         matchedGpu: String = "",
         preserveConfigValues: Boolean = false,
+        keepRuntime: Boolean = false,
     ): JSONObject {
         val effectiveMatchType = if (preserveConfigValues) "exact_gpu_match" else matchType
         val filteredConfig = filterConfigByMatchType(configJson, effectiveMatchType, storeMatch)
         val filteredJson = JSONObject(filteredConfig.toString())
-        return if (preserveConfigValues) {
-            filteredJson
-        } else {
-            applyGpuFamilyOverrides(context, filteredJson, matchedGpu)
+        if (preserveConfigValues) return filteredJson
+        val adapted = applyGpuFamilyOverrides(context, filteredJson, matchedGpu)
+        if (keepRuntime) {
+            // The GPU-family overrides swap in a driver; the caller asked to keep the current one.
+            for (key in RUNTIME_KEYS) {
+                configJson[key]?.let { adapted.put(key, it.jsonPrimitive.content) }
+            }
         }
+        return adapted
     }
 
     /**
@@ -579,6 +617,7 @@ object BestConfigService {
         matchType: String,
         matchedGpu: String = "",
         preserveConfigValues: Boolean = false,
+        keepRuntime: Boolean = false,
     ): List<ManifestInstallRequest> {
         val updatedConfigJson = Json.parseToJsonElement(configJson.toString()).jsonObject
         val filteredJson = prepareConfigForApplication(
@@ -587,6 +626,7 @@ object BestConfigService {
             matchType = matchType,
             matchedGpu = matchedGpu,
             preserveConfigValues = preserveConfigValues,
+            keepRuntime = keepRuntime,
         )
         val installed = ManifestComponentHelper.loadInstalledContentLists(context)
         val manifest = ManifestRepository.loadManifest(context)
@@ -852,6 +892,7 @@ object BestConfigService {
         matchedGpu: String = "",
         preserveConfigValues: Boolean = false,
         keepRedistOff: Boolean = false,
+        keepRuntime: Boolean = false,
     ): Map<String, Any?>? = parseConfigResult(
         context = context,
         configJson = configJson,
@@ -862,6 +903,7 @@ object BestConfigService {
         matchedGpu = matchedGpu,
         preserveConfigValues = preserveConfigValues,
         keepRedistOff = keepRedistOff,
+        keepRuntime = keepRuntime,
     ).config
 
     /**
@@ -878,6 +920,7 @@ object BestConfigService {
         matchedGpu: String = "",
         preserveConfigValues: Boolean = false,
         keepRedistOff: Boolean = false,
+        keepRuntime: Boolean = false,
     ): ParsedConfigResult {
         try {
             val originalJson = JSONObject(configJson.toString())
@@ -959,6 +1002,7 @@ object BestConfigService {
                     storeMatch = storeMatch,
                     matchedGpu = matchedGpu,
                     preserveConfigValues = preserveConfigValues,
+                    keepRuntime = keepRuntime,
                 )
 
                 // Step 2: check for unavailable component versions
