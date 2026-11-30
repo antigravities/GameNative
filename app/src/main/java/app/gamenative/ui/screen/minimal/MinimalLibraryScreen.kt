@@ -459,6 +459,13 @@ fun MinimalLibraryScreen(
             Overlay.Menu -> MinUiMenu(
                 title = selectedEntry?.name ?: "Menu",
                 items = buildList {
+                    // First (so preselected) while offline: START, A reconnects.
+                    if (MinUiSteamConnection.isOffline && !MinUiSteamConnection.isConnecting) {
+                        add("Reconnect to Steam" to {
+                            overlay = null
+                            MinUiSteamConnection.retry()
+                        })
+                    }
                     add("Change collection" to {
                         overlay = null
                         onChangeCollection()
