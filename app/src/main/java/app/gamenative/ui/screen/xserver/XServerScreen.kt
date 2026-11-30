@@ -85,6 +85,7 @@ import app.gamenative.runtime.requireWineRuntime
 import app.gamenative.optimize.OptimizeCards
 import app.gamenative.optimize.OptimizeController
 import app.gamenative.shadercache.FossilizeManager
+import app.gamenative.ui.screen.minimal.MinUiSteamDroppedToast
 import app.gamenative.ui.theme.ThemedAlertDialog
 import app.gamenative.ui.util.applyScreenEffectsConfig
 import app.gamenative.ui.util.loadScreenEffectsConfig
@@ -3327,6 +3328,11 @@ fun XServerScreen(
                     resumeIfAllowedAfterOverlay()
                 },
             )
+        }
+
+        if (BuildConfig.MINIMAL_UI) {
+            // Minimal mode has no connection banner: flash a pill when Steam drops (under the quick menu).
+            MinUiSteamDroppedToast(modifier = Modifier.fillMaxSize())
         }
 
         QuickMenu(

@@ -104,6 +104,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import app.gamenative.BuildConfig
+import app.gamenative.ui.screen.minimal.MinUiQuickMenuSteamChip
 import app.gamenative.PluviaApp
 import app.gamenative.PrefManager
 import app.gamenative.R
@@ -896,7 +898,15 @@ fun QuickMenu(
                             ),
                             color = MaterialTheme.colorScheme.onSurface,
                         )
-                        QuickMenuCloseButton(onClick = onDismiss)
+                        if (BuildConfig.MINIMAL_UI) {
+                            // Minimal mode has no connection banner; this is where you reconnect in-game.
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                MinUiQuickMenuSteamChip()
+                                QuickMenuCloseButton(onClick = onDismiss)
+                            }
+                        } else {
+                            QuickMenuCloseButton(onClick = onDismiss)
+                        }
                     }
 
                     HorizontalDivider(
