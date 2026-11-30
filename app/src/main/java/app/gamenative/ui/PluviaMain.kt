@@ -33,6 +33,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -127,6 +128,7 @@ import app.gamenative.ui.model.MainViewModel
 import app.gamenative.ui.screen.DebugPaywallScreen
 import app.gamenative.ui.screen.HomeScreen
 import app.gamenative.ui.screen.minimal.MinUiBootingSplash
+import app.gamenative.ui.screen.minimal.MinUiSteamConnection
 import app.gamenative.ui.screen.minimal.MinUiLoadingDialog
 import app.gamenative.ui.screen.minimal.MinUiMessageDialog
 import app.gamenative.ui.screen.minimal.MinimalHome
@@ -2204,6 +2206,17 @@ fun PluviaMain(
                         onAbort = { viewModel.abortBoot() },
                         onDismissAd = { optOut -> viewModel.dismissBootAd(optOut) },
                     )
+                }
+            }
+
+            if (BuildConfig.MINIMAL_UI) {
+                // Minimal mode shows Steam's connection in its own UI instead of the banner below.
+                val steamState = if (SteamUtils.hasStoredCredentials()) state.connectionState else ConnectionState.LOGGED_OUT
+                SideEffect {
+                    MinUiSteamConnection.update(steamState) {
+                        viewModel.retryConnection()
+                        context.startForegroundService(Intent(context, SteamService::class.java))
+                    }
                 }
             }
 
