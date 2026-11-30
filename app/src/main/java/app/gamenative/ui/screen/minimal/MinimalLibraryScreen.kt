@@ -228,14 +228,19 @@ fun MinimalLibraryScreen(
     // Game whose known-config run may raise a "missing components" prompt.
     var knownConfigAppId by remember { mutableStateOf<String?>(null) }
 
-    /** Same flow as the game page's "Use known config", behind a MinUI progress screen. */
-    fun useKnownConfig(entry: MinimalEntry) {
+    /**
+     * Same flow as the game page's "Use known config", behind a MinUI progress screen.
+     * [keepRuntime] keeps the container's own driver and Proton (see [applyKnownConfig]).
+     */
+    fun useKnownConfig(entry: MinimalEntry, keepRuntime: Boolean = false) {
         val appId = steamAppId(entry.appId)
         knownConfigAppId = appId
         overlay = Overlay.KnownConfig(entry)
         scope.launch {
             try {
-                withContext(Dispatchers.IO) { applyKnownConfig(context, appId, entry.appId, GameSource.STEAM) }
+                withContext(Dispatchers.IO) {
+                    applyKnownConfig(context, appId, entry.appId, GameSource.STEAM, keepRuntime = keepRuntime)
+                }
             } finally {
                 overlay = null
             }
@@ -469,6 +474,7 @@ fun MinimalLibraryScreen(
                     })
                     selectedEntry?.let { e ->
                         if (!e.orphan) add("Use known config" to { useKnownConfig(e) })
+                        if (!e.orphan) add("Known config, keep driver/Proton" to { useKnownConfig(e, keepRuntime = true) })
                         if (e.installed) add("Import config" to { importConfig(e) })
                         if (e.installed) add("Export config" to { exportConfig(e) })
                         if (e.downloadPercent != null || e.paused || e.starting) add("Cancel download" to { confirmCancelDownload(e) })
