@@ -84,6 +84,10 @@ fun MinUiTopBar(
                 content?.invoke()
             }
         }
+        if (MinUiSteamConnection.isOffline) {
+            MinUiSteamStatusPill()
+            Spacer(Modifier.width(m.gutter * 0.3f))
+        }
         MinUiClockPill()
         Spacer(Modifier.width(m.gutter * 0.3f))
         MinUiBatteryPill()
