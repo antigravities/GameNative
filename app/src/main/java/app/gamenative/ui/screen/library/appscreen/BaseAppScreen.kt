@@ -129,12 +129,17 @@ internal fun canShowUpdatePending(
  * Progress is published via [BaseAppScreen.showKnownConfigInstallState]; if some components
  * can't be satisfied, [BaseAppScreen.showMissingComponentsDialog] is raised for [appId] with
  * an "apply anyway" callback, and this returns without applying.
+ *
+ * With [keepRuntime], the container keeps its own graphics driver, Wine/Proton and emulator
+ * ([BestConfigService.RUNTIME_KEYS]) and only takes the rest (env vars, DXVK, presets, ...).
+ * Configs are often shared from other GPUs whose driver setup doesn't work here.
  */
 internal suspend fun applyKnownConfig(
     context: Context,
     appId: String,
     gameId: Int,
     gameSource: GameSource,
+    keepRuntime: Boolean = false,
 ) {
     val uiScope = CoroutineScope(Dispatchers.Main.immediate)
     try {
@@ -156,17 +161,23 @@ internal suspend fun applyKnownConfig(
             return
         }
 
+        val configJson = if (keepRuntime) {
+            val current = ContainerUtils.toContainerData(ContainerUtils.getOrCreateContainer(context, appId))
+            BestConfigService.withRuntimeOf(bestConfig.bestConfig, current)
+        } else {
+            bestConfig.bestConfig
+        }
+        val matchType = bestConfig.matchType
+
         val installsOk = installMissingComponentsForConfig(
             context = context,
             gameId = gameId,
-            configJson = bestConfig.bestConfig,
-            matchType = bestConfig.matchType,
+            configJson = configJson,
+            matchType = matchType,
             matchedGpu = bestConfig.matchedGpu,
+            keepRuntime = keepRuntime,
         )
         if (!installsOk) return
-
-        val configJson = bestConfig.bestConfig
-        val matchType = bestConfig.matchType
 
         val parsedResult = BestConfigService.parseConfigResult(
             context = context,
@@ -175,6 +186,7 @@ internal suspend fun applyKnownConfig(
             applyKnownConfig = true,
             storeMatch = bestConfig.matchedStore.equals(gameSource.name, ignoreCase = true),
             matchedGpu = bestConfig.matchedGpu,
+            keepRuntime = keepRuntime,
         )
         val parsedConfig = parsedResult.config
         val missingComponents = parsedResult.missingComponents
@@ -189,6 +201,7 @@ internal suspend fun applyKnownConfig(
                             storeMatch = bestConfig.matchedStore.equals(gameSource.name, ignoreCase = true),
                             forceApply = true,
                             matchedGpu = bestConfig.matchedGpu,
+                            keepRuntime = keepRuntime,
                         )
                         if (!forced.isNullOrEmpty()) {
                             val c = ContainerUtils.getOrCreateContainer(context, appId)
@@ -242,6 +255,7 @@ internal suspend fun installMissingComponentsForConfig(
     matchType: String,
     matchedGpu: String = "",
     preserveConfigValues: Boolean = false,
+    keepRuntime: Boolean = false,
 ): Boolean {
     val missingRequests = BestConfigService.resolveMissingManifestInstallRequests(
         context = context,
@@ -249,6 +263,7 @@ internal suspend fun installMissingComponentsForConfig(
         matchType = matchType,
         matchedGpu = matchedGpu,
         preserveConfigValues = preserveConfigValues,
+        keepRuntime = keepRuntime,
     )
     if (missingRequests.isEmpty()) return true
     val parentContext = currentCoroutineContext()
