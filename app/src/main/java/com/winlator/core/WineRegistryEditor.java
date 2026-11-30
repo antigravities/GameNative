@@ -161,6 +161,11 @@ public class WineRegistryEditor implements Closeable {
         }
     }
 
+    /** Whether the value exists under the key, whatever its type. */
+    public boolean hasValue(String key, String name) {
+        return getRawValue(key, name) != null;
+    }
+
     public String getStringValue(String key, String name) {
         return getStringValue(key, name, null);
     }
