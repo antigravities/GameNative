@@ -608,6 +608,9 @@ fun XServerScreen(
     val activity = remember(context) { BrightnessManager.findActivity(context) }
     LaunchedEffect(appId) { GameSessionId.bind() }
 
+    // Minimal UI lets the screen time out in the library, so hold it on only while a game is up.
+    if (BuildConfig.MINIMAL_UI) app.gamenative.ui.screen.minimal.KeepScreenOnWhile(true)
+
     DisposableEffect(activity) {
         if (activity == null) return@DisposableEffect onDispose { }
 

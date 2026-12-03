@@ -132,6 +132,9 @@ fun MinimalLibraryScreen(
     val content by viewModel.state.collectAsStateWithLifecycle()
     val sync by MinimalSyncProgress.progress.collectAsStateWithLifecycle()
     val entries = content.entries
+    // The screen may time out in the library, except while something is downloading, since
+    // nothing else holds a wakelock for downloads.
+    KeepScreenOnWhile(entries.any { it.downloadPercent != null || it.starting })
 
     // Selection is tracked by appId so it survives list updates and returning from a game.
     var selectedAppId by rememberSaveable { mutableStateOf<Int?>(null) }
