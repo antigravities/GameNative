@@ -5905,6 +5905,26 @@ private fun installRedistributables(
     }
 }
 
+/**
+ * Steamless output only goes to logcat at info level, which some devices drop. When Wine debug
+ * logs are on, also keep it in wine_logs/steamless.log next to wine_debug.log. Null when off.
+ */
+private fun steamlessLogFile(context: Context): File? {
+    if (!PrefManager.enableWineDebug) return null
+    val dir = context.getExternalFilesDir(null) ?: return null
+    return File(dir, "wine_logs/steamless.log")
+}
+
+private fun appendSteamlessLog(file: File?, text: String) {
+    if (file == null) return
+    try {
+        file.parentFile?.mkdirs()
+        file.appendText(text)
+    } catch (e: Exception) {
+        Timber.w(e, "Could not write ${file.absolutePath}")
+    }
+}
+
 private fun unpackExecutableFile(
     context: Context,
     needsUnpacking: Boolean,
@@ -6020,6 +6040,8 @@ private fun unpackExecutableFile(
                 Timber.w("No executable path set, skipping Steamless")
             } else {
                 BootProgress.phase(BootProgress.Phase.DRM)
+                val steamlessLog = steamlessLogFile(context)
+                steamlessLog?.delete()
                 for ((index, executablePath) in exePaths.withIndex()) {
                     BootProgress.update(
                         index.toFloat() / exePaths.size,
@@ -6041,9 +6063,11 @@ private fun unpackExecutableFile(
                         val slOutput = guestProgramLauncherComponent.execShellCommand(slCmd)
                         output.append(slOutput)
                         Timber.i("Finished processing executable. Result: $output")
+                        appendSteamlessLog(steamlessLog, "=== Steamless on $windowsPath ===\n$slOutput\n")
                     } catch (e: Exception) {
                         Timber.e(e, "Error running Steamless on $executablePath")
                         output.append("Error processing $executablePath: ${e.message}\n")
+                        appendSteamlessLog(steamlessLog, "=== Error running Steamless on $executablePath ===\n${e.stackTraceToString()}\n")
                     } finally {
                         batchFile?.delete()
                     }
@@ -6069,13 +6093,16 @@ private fun unpackExecutableFile(
                             }
                             Files.copy(unpackedExe.toPath(), exe.toPath(), REPLACE_EXISTING)
                             Timber.i("Successfully moved files for $windowsPathForLog")
+                            appendSteamlessLog(steamlessLog, "Replaced $windowsPathForLog with the unpacked exe\n\n")
                         } else {
                             val errorMsg =
                                 "Either exe or unpacked exe does not exist for $windowsPathForLog. Exe: ${exe.exists()}, Unpacked: ${unpackedExe.exists()}"
                             Timber.w(errorMsg)
+                            appendSteamlessLog(steamlessLog, "$errorMsg\n\n")
                         }
                     } catch (e: Exception) {
                         Timber.e(e, "Error moving files for $executablePath")
+                        appendSteamlessLog(steamlessLog, "Error moving files for $executablePath: ${e.stackTraceToString()}\n\n")
                     }
                 }
             }
