@@ -1,11 +1,20 @@
 package app.gamenative.ui.screen.minimal
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.wifi.WifiManager
 import android.os.BatteryManager
+import android.provider.Settings
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.StrokeCap
+import timber.log.Timber
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -50,8 +59,8 @@ private fun readBattery(context: Context): BatteryStatus? {
 }
 
 /**
- * Shared MinUI top bar: [title] (dim, one line) or custom [content] on the left, battery pill on
- * the right. Every MinUI screen and overlay uses it so the battery sits in the same spot.
+ * Shared MinUI top bar: [title] (dim, one line) or custom [content] on the left, battery and
+ * Wi-Fi pills on the right. Every MinUI screen and overlay uses it so they sit in the same spot.
  */
 @Composable
 fun MinUiTopBar(
@@ -91,6 +100,76 @@ fun MinUiTopBar(
         MinUiClockPill()
         Spacer(Modifier.width(m.gutter * 0.3f))
         MinUiBatteryPill()
+        Spacer(Modifier.width(m.gutter * 0.3f))
+        MinUiWifiPill()
+    }
+}
+
+/** Wi-Fi state for the top bar: [level] is 0..3 bars, only meaningful when [connected]. */
+private data class WifiStatus(val connected: Boolean, val level: Int)
+
+@Suppress("DEPRECATION")
+private fun readWifi(context: Context): WifiStatus {
+    val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+    val caps = cm?.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+    if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) != true) return WifiStatus(false, 0)
+    // connectionInfo is deprecated but still reports RSSI without location permission.
+    val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+    val rssi = wm?.connectionInfo?.rssi ?: return WifiStatus(true, 3)
+    return WifiStatus(true, WifiManager.calculateSignalLevel(rssi, 4).coerceIn(0, 3))
+}
+
+/** Wi-Fi glyph in a dark circle, to the right of the battery. Tapping it opens the system Wi-Fi settings. */
+@Composable
+fun MinUiWifiPill(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    var wifi by remember { mutableStateOf(readWifi(context)) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(5_000)
+            wifi = readWifi(context)
+        }
+    }
+    val m = rememberMinUiMetrics()
+    val diameter = m.hintHeight
+    Box(
+        modifier = modifier
+            .size(diameter)
+            .clip(CircleShape)
+            .clickable {
+                try {
+                    context.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS))
+                } catch (e: ActivityNotFoundException) {
+                    Timber.w(e, "No activity for Wi-Fi settings")
+                }
+            }
+            .background(MinUiColors.HintPill, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(modifier = Modifier.size(diameter * 0.5f)) {
+            val stroke = size.width * 0.11f
+            // Fan of three arcs plus a dot, all centred on the bottom middle of the glyph.
+            val center = Offset(size.width / 2, size.height * 0.88f)
+            val lit = if (wifi.connected) wifi.level else -1
+            for (i in 1..3) {
+                // Largest arc spans ~0.94 of the width at 45 degrees, so it stays inside the canvas.
+                val r = size.height * 0.22f * i
+                drawArc(
+                    color = if (i <= lit) MinUiColors.Text else MinUiColors.Dim,
+                    startAngle = 225f,
+                    sweepAngle = 90f,
+                    useCenter = false,
+                    topLeft = Offset(center.x - r, center.y - r),
+                    size = Size(r * 2, r * 2),
+                    style = Stroke(stroke, cap = StrokeCap.Round),
+                )
+            }
+            drawCircle(if (wifi.connected) MinUiColors.Text else MinUiColors.Dim, stroke * 0.9f, center)
+            if (!wifi.connected) {
+                // Not on Wi-Fi: strike through the dimmed glyph.
+                drawLine(MinUiColors.Text, Offset(size.width * 0.12f, size.height * 0.1f), Offset(size.width * 0.88f, size.height * 0.9f), stroke, StrokeCap.Round)
+            }
+        }
     }
 }
 
