@@ -271,8 +271,9 @@ class MainActivity : ComponentActivity() {
 
         handleLaunchIntent(intent)
 
-        // Prevent device from sleeping while app is open
-        AppUtils.keepScreenOn(this)
+        // Prevent device from sleeping while app is open. Minimal UI only keeps the screen on
+        // during a game session (XServerScreen) and lets the library time out normally.
+        if (!BuildConfig.MINIMAL_UI) AppUtils.keepScreenOn(this)
 
         // startOrientator() // causes memory leak since activity restarted every orientation change
         PluviaApp.events.on<AndroidEvent.SetSystemUIVisibility, Unit>(onSetSystemUi)
