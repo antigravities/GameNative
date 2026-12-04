@@ -6,6 +6,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.graphics.Color
@@ -49,6 +50,8 @@ fun <T> MinUiList(
     onLongPress: ((Int) -> Unit)? = null,
     /** Small glyph drawn before the label, in the label's colour. Null = none. */
     leading: (T) -> (@Composable (color: Color, size: Dp) -> Unit)? = { null },
+    /** Custom content at the end of the row (after [trailing]), e.g. aligned size columns. */
+    trailingContent: ((T) -> @Composable () -> Unit)? = null,
 ) {
     val m = rememberMinUiMetrics()
     val scroll = rememberLazyListState()
@@ -75,6 +78,7 @@ fun <T> MinUiList(
                     text = label(item),
                     leading = leading(item),
                     trailing = trailing(item),
+                    trailingContent = trailingContent?.invoke(item),
                     selected = selected,
                     dimmed = dimmed(item),
                     maxPillWidth = maxPillWidth,
@@ -96,6 +100,7 @@ private fun MinUiRow(
     text: String,
     leading: (@Composable (color: Color, size: Dp) -> Unit)?,
     trailing: String?,
+    trailingContent: (@Composable () -> Unit)?,
     selected: Boolean,
     dimmed: Boolean,
     maxPillWidth: Dp,
@@ -115,46 +120,68 @@ private fun MinUiRow(
             ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            modifier = Modifier
-                .weight(1f, fill = false)
-                .then(if (maxPillWidth != Dp.Unspecified) Modifier.widthIn(max = maxPillWidth) else Modifier)
-                .height(m.rowHeight * 0.8f)
-                .then(if (selected) Modifier.background(MinUiColors.Pill, RoundedCornerShape(50)) else Modifier)
-                .padding(horizontal = m.gutter * 0.75f),
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            val color = when {
-                selected -> MinUiColors.PillText
-                dimmed -> MinUiColors.Dim
-                else -> MinUiColors.Text
+        if (trailingContent == null) {
+            MinUiRowLabel(text, leading, trailing, selected, dimmed, maxPillWidth)
+        } else {
+            // Label part fills the row so the custom content sits flush right (aligned columns).
+            Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                MinUiRowLabel(text, leading, trailing, selected, dimmed, maxPillWidth)
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (leading != null) {
-                    val size = with(LocalDensity.current) { m.text.toDp() }
-                    leading(color, size)
-                    Spacer(Modifier.width(m.gutter * 0.3f))
-                }
-                Text(
-                    text = text,
-                    color = color,
-                    fontFamily = MinUiFont,
-                    fontSize = m.text,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            trailingContent()
         }
-        if (trailing != null) {
+    }
+}
+
+/** Pill-or-plain label plus the optional dim trailing text, sharing the row with its siblings. */
+@Composable
+private fun RowScope.MinUiRowLabel(
+    text: String,
+    leading: (@Composable (color: Color, size: Dp) -> Unit)?,
+    trailing: String?,
+    selected: Boolean,
+    dimmed: Boolean,
+    maxPillWidth: Dp,
+) {
+    val m = rememberMinUiMetrics()
+    Box(
+        modifier = Modifier
+            .weight(1f, fill = false)
+            .then(if (maxPillWidth != Dp.Unspecified) Modifier.widthIn(max = maxPillWidth) else Modifier)
+            .height(m.rowHeight * 0.8f)
+            .then(if (selected) Modifier.background(MinUiColors.Pill, RoundedCornerShape(50)) else Modifier)
+            .padding(horizontal = m.gutter * 0.75f),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        val color = when {
+            selected -> MinUiColors.PillText
+            dimmed -> MinUiColors.Dim
+            else -> MinUiColors.Text
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (leading != null) {
+                val size = with(LocalDensity.current) { m.text.toDp() }
+                leading(color, size)
+                Spacer(Modifier.width(m.gutter * 0.3f))
+            }
             Text(
-                text = trailing,
-                color = MinUiColors.Dim,
+                text = text,
+                color = color,
                 fontFamily = MinUiFont,
-                fontSize = m.smallText,
+                fontSize = m.text,
                 maxLines = 1,
-                modifier = Modifier.padding(start = m.gutter * 0.5f, end = m.gutter * 0.4f),
+                overflow = TextOverflow.Ellipsis,
             )
         }
+    }
+    if (trailing != null) {
+        Text(
+            text = trailing,
+            color = MinUiColors.Dim,
+            fontFamily = MinUiFont,
+            fontSize = m.smallText,
+            maxLines = 1,
+            modifier = Modifier.padding(start = m.gutter * 0.5f, end = m.gutter * 0.4f),
+        )
     }
 }
 
