@@ -965,7 +965,7 @@ object ContainerStorageManager {
         )
     }
 
-    private fun canMoveGame(entry: Entry): Boolean {
+    internal fun canMoveGame(entry: Entry): Boolean {
         return (entry.status == Status.READY || entry.status == Status.NO_CONTAINER) &&
             entry.gameSource != null &&
             entry.gameSource != GameSource.CUSTOM_GAME &&
