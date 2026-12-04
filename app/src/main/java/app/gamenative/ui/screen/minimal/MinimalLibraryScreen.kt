@@ -168,32 +168,20 @@ fun MinimalLibraryScreen(
     // --- Actions ---------------------------------------------------------------------------
 
     /** Show a blocking message while [block] runs, then return to the list. */
-    fun runBusy(message: String, block: suspend () -> Unit) {
-        overlay = Overlay.Busy(message)
-        scope.launch {
-            try {
-                block()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Timber.w(e, "Minimal: '$message' failed")
-                SnackbarManager.show(e.message ?: "Something went wrong")
-            } finally {
-                overlay = null
-                viewModel.refreshState()
-            }
-        }
-    }
+    fun runBusy(message: String, block: suspend () -> Unit) = launchMinUiBusy(
+        scope,
+        message,
+        show = { overlay = Overlay.Busy(message) },
+        done = {
+            overlay = null
+            viewModel.refreshState()
+        },
+        block = block,
+    )
 
     fun confirmUninstall(entry: MinimalEntry) {
         overlay = Overlay.Confirm("Uninstall ${entry.name}?", "UNINSTALL") {
-            runBusy("Uninstalling…") {
-                val ok = SteamGameOps.uninstall(context, entry.appId)
-                SnackbarManager.show(
-                    if (ok) context.getString(R.string.library_uninstall_success, entry.name)
-                    else context.getString(R.string.steam_uninstall_failed),
-                )
-            }
+            runBusy("Uninstalling…") { MinimalGameActions.uninstallSteam(context, entry.appId, entry.name) }
         }
     }
 
