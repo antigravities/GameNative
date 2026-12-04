@@ -82,6 +82,9 @@ private sealed interface Overlay {
     data object Menu : Overlay
     data object Status : Overlay
     data object Apps : Overlay
+
+    /** The storage manager (free space, per-game sizes, move / remove / uninstall). */
+    data object Storage : Overlay
     data class Busy(val message: String) : Overlay
     data class Config(val entry: MinimalEntry, val data: ContainerData) : Overlay
 
@@ -544,6 +547,7 @@ fun MinimalLibraryScreen(
                         if (e.downloadPercent != null || e.paused || e.starting) add("Cancel download" to { confirmCancelDownload(e) })
                         if (e.installed) add("Uninstall" to { confirmUninstall(e) })
                     }
+                    add("Storage" to { overlay = Overlay.Storage })
                     add("Steam status: ${personaLabel(PrefManager.personaState)}" to {
                         overlay = Overlay.Status
                     })
@@ -635,6 +639,13 @@ fun MinimalLibraryScreen(
                 }
             }
             is Overlay.Busy -> MinUiBusy(o.message)
+            Overlay.Storage -> MinimalStorageScreen(
+                onClose = {
+                    overlay = null
+                    // Moves and uninstalls there change install state and locations here.
+                    viewModel.refreshState()
+                },
+            )
             is Overlay.Moving -> MinUiBusy(
                 "Moving ${o.entry.name} to ${if (o.toSdCard) "the SD card" else "internal storage"}…",
                 progress = o.progress,
