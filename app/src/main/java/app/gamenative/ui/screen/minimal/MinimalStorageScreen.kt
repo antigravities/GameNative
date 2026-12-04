@@ -4,9 +4,7 @@ import android.content.Context
 import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -33,7 +31,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import app.gamenative.R
-import app.gamenative.data.GameSource
 import app.gamenative.ui.util.SnackbarManager
 import app.gamenative.utils.ContainerStorageManager
 import app.gamenative.utils.ContainerStorageManager.Entry
@@ -70,14 +67,9 @@ private suspend fun scanStorage(context: Context): StorageScan = withContext(Dis
     )
 }
 
-/** The game moves are the same calls as the regular storage manager; mirrors its private canMoveGame. */
-private fun movableIfCardWereOn(row: StorageRow): Boolean {
-    val e = row.entry
-    return row.location == StorageLocation.INTERNAL &&
-        (e.status == ContainerStorageManager.Status.READY || e.status == ContainerStorageManager.Status.NO_CONTAINER) &&
-        e.gameSource != null && e.gameSource != GameSource.CUSTOM_GAME &&
-        !e.installPath.isNullOrBlank()
-}
+/** Internal and a movable game, but the SD card setting is off (offered anyway so the snackbar can explain). */
+private fun movableIfCardWereOn(row: StorageRow): Boolean =
+    row.location == StorageLocation.INTERNAL && ContainerStorageManager.canMoveGame(row.entry)
 
 private fun Entry.name(context: Context): String =
     displayName.ifBlank { context.getString(R.string.container_storage_unknown_container) }
@@ -123,22 +115,16 @@ fun MinimalStorageScreen(onClose: () -> Unit) {
     KeepScreenOnWhile(overlay is StorageOverlay.Moving)
 
     /** Run [block] behind a busy screen, then rescan so sizes and locations are current. */
-    fun runBusy(message: String, block: suspend () -> Unit) {
-        overlay = StorageOverlay.Busy(message)
-        scope.launch {
-            try {
-                block()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Timber.w(e, "Minimal: '$message' failed")
-                SnackbarManager.show(e.message ?: "Something went wrong")
-            } finally {
-                overlay = null
-                reload()
-            }
-        }
-    }
+    fun runBusy(message: String, block: suspend () -> Unit) = launchMinUiBusy(
+        scope,
+        message,
+        show = { overlay = StorageOverlay.Busy(message) },
+        done = {
+            overlay = null
+            reload()
+        },
+        block = block,
+    )
 
     fun move(row: StorageRow, toSdCard: Boolean) {
         val name = row.entry.name(context)
@@ -176,10 +162,7 @@ fun MinimalStorageScreen(onClose: () -> Unit) {
             context.getString(R.string.container_storage_uninstall_message, name),
             "UNINSTALL",
         ) {
-            runBusy("Uninstalling…") {
-                ContainerStorageManager.uninstallGameAndContainer(context, row.entry).getOrThrow()
-                SnackbarManager.show(context.getString(R.string.library_uninstall_success, name))
-            }
+            runBusy("Uninstalling…") { MinimalGameActions.uninstall(context, row.entry, name) }
         }
     }
 
@@ -215,13 +198,8 @@ fun MinimalStorageScreen(onClose: () -> Unit) {
     val focus = remember { FocusRequester() }
     LaunchedEffect(overlay == null) { if (overlay == null) focus.requestFocus() }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MinUiColors.Background)
-            // Swallow taps on empty space so the library underneath doesn't react.
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
-    ) {
+    // The scrim swallows taps on empty space so the library underneath doesn't react.
+    MinUiScrim {
         Column(
             modifier = Modifier
                 .fillMaxSize()
