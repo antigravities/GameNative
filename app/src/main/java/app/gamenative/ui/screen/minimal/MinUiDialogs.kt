@@ -32,6 +32,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalDensity
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import app.gamenative.ui.util.SnackbarManager
+import timber.log.Timber
 import android.view.ViewGroup
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -107,7 +111,7 @@ private fun MinUiDialogWindow(
 
 /** Black scrim that swallows taps so nothing underneath reacts. */
 @Composable
-private fun MinUiScrim(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+internal fun MinUiScrim(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -192,6 +196,33 @@ fun MinUiMenu(
                 right = listOf(MinUiHint("A", "SELECT") { pick(state.selected) }),
                 modifier = Modifier.height(m.rowHeight),
             )
+        }
+    }
+}
+
+/**
+ * Runs [block] in [scope] behind a busy screen: [show] puts the caller's busy overlay up and
+ * [done] takes it down again (and refreshes) whether or not [block] succeeded. A failure is
+ * logged and shown as a snackbar. Each screen owns its own overlay, hence the two callbacks.
+ */
+fun launchMinUiBusy(
+    scope: CoroutineScope,
+    message: String,
+    show: () -> Unit,
+    done: () -> Unit,
+    block: suspend () -> Unit,
+) {
+    show()
+    scope.launch {
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.w(e, "Minimal: '$message' failed")
+            SnackbarManager.show(e.message ?: "Something went wrong")
+        } finally {
+            done()
         }
     }
 }
