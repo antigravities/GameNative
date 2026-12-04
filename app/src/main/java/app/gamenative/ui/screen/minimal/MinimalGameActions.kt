@@ -1,8 +1,11 @@
 package app.gamenative.ui.screen.minimal
 
+import android.content.Context
 import app.gamenative.data.DepotInfo
+import app.gamenative.data.GameSource
 import app.gamenative.service.SteamService
 import app.gamenative.service.download.SteamDownloadMode
+import app.gamenative.utils.ContainerStorageManager
 import app.gamenative.utils.MarkerUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -85,5 +88,47 @@ object MinimalGameActions {
 
     suspend fun resume(gameId: Int) = withContext(Dispatchers.IO) {
         SteamService.downloadApp(gameId, SteamService.resumeModeFor(gameId))
+    }
+
+    /**
+     * Where an installed game lives. Imported games keep a fixed custom path that a move
+     * wouldn't update, so they (and anything outside the known install roots) are UNKNOWN.
+     */
+    fun storageOf(context: Context, gameId: Int): GameStorage {
+        if (SteamService.getInstalledApp(gameId)?.isImported == true) return GameStorage.UNKNOWN
+        val path = SteamService.getAppDirPath(gameId)
+        return when (ContainerStorageManager.getStorageLocation(context, GameSource.STEAM, path)) {
+            ContainerStorageManager.StorageLocation.INTERNAL -> GameStorage.INTERNAL
+            ContainerStorageManager.StorageLocation.EXTERNAL -> GameStorage.SD_CARD
+            ContainerStorageManager.StorageLocation.UNKNOWN -> GameStorage.UNKNOWN
+        }
+    }
+
+    /**
+     * Moves the game's install folder (not its container, which always stays internal) with the
+     * same code as the regular build's storage manager. [onProgress] gets 0..1 on the main thread.
+     */
+    suspend fun moveGame(
+        context: Context,
+        gameId: Int,
+        name: String,
+        toSdCard: Boolean,
+        onProgress: (Float) -> Unit,
+    ): Result<Unit> {
+        val installPath = withContext(Dispatchers.IO) { SteamService.getAppDirPath(gameId) }
+        val entry = ContainerStorageManager.Entry(
+            containerId = "${GameSource.STEAM.name}_$gameId",
+            displayName = name,
+            gameSource = GameSource.STEAM,
+            appId = gameId.toString(),
+            containerSizeBytes = 0L,
+            status = ContainerStorageManager.Status.READY,
+            installPath = installPath,
+        )
+        val target = if (toSdCard) ContainerStorageManager.MoveTarget.EXTERNAL else ContainerStorageManager.MoveTarget.INTERNAL
+        Timber.i("Minimal: moving $gameId to $target from $installPath")
+        return ContainerStorageManager.moveGame(context, entry, target) { _, fileProgress, movedFiles, totalFiles ->
+            if (totalFiles > 0) onProgress(((movedFiles + fileProgress) / totalFiles).coerceIn(0f, 1f))
+        }
     }
 }

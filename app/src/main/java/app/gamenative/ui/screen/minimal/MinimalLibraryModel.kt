@@ -16,7 +16,12 @@ data class MinimalEntry(
     val paused: Boolean = false,
     /** Install / resume was requested but the download job doesn't exist yet. */
     val starting: Boolean = false,
+    /** Where the installed game's files live; UNKNOWN when not installed or not movable. */
+    val storage: GameStorage = GameStorage.UNKNOWN,
 )
+
+/** Install location of a game, as far as moving it between storages is concerned. */
+enum class GameStorage { UNKNOWN, INTERNAL, SD_CARD }
 
 data class MinimalLibraryContent(
     val entries: List<MinimalEntry>,
@@ -45,6 +50,7 @@ fun buildMinimalLibrary(
     downloading: Map<Int, Int>,
     paused: Set<Int> = emptySet(),
     starting: Set<Int> = emptySet(),
+    storage: Map<Int, GameStorage> = emptyMap(),
 ): MinimalLibraryContent {
     val entries = rows.asSequence()
         .filter { it.receivedPics && it.type in LAUNCHABLE_TYPES }
@@ -61,6 +67,7 @@ fun buildMinimalLibrary(
                 downloadPercent = downloading[row.id],
                 paused = row.id in paused && row.id !in downloading,
                 starting = row.id in starting && row.id !in downloading,
+                storage = if (isInstalled) storage[row.id] ?: GameStorage.UNKNOWN else GameStorage.UNKNOWN,
             )
         }
         .sortedWith(compareBy<MinimalEntry, String>(String.CASE_INSENSITIVE_ORDER) { it.name }.thenBy { it.appId })
