@@ -9,6 +9,7 @@ import app.gamenative.service.download.SteamDownloadMode
 import app.gamenative.utils.ContainerStorageManager
 import app.gamenative.ui.util.SnackbarManager
 import app.gamenative.utils.MarkerUtils
+import app.gamenative.utils.SteamGameOps
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -167,5 +168,30 @@ object MinimalGameActions {
                 Timber.w(it, "Minimal: moving ${entry.containerId} failed")
                 SnackbarManager.show("Couldn't move $name: ${it.message ?: "unknown error"}")
             }
+    }
+
+    /**
+     * Uninstalls a Steam game and deletes its container. SteamGameOps also cleans up Nexus mods
+     * and the download cache, which the storage manager's own Steam path doesn't.
+     */
+    suspend fun uninstallSteam(context: Context, gameId: Int, name: String) {
+        val ok = SteamGameOps.uninstall(context, gameId)
+        SnackbarManager.show(
+            if (ok) context.getString(R.string.library_uninstall_success, name)
+            else context.getString(R.string.steam_uninstall_failed),
+        )
+    }
+
+    /** Uninstall from the storage screen: Steam as in the library, other stores via the storage manager. */
+    suspend fun uninstall(context: Context, entry: ContainerStorageManager.Entry, name: String) {
+        val id = ContainerStorageManager.normalizeContainerId(entry.containerId)
+        val source = entry.gameSource ?: ContainerStorageManager.detectGameSource(id)
+        val steamId = ContainerStorageManager.extractGameId(id)
+        if (source == GameSource.STEAM && steamId != null) {
+            uninstallSteam(context, steamId, name)
+            return
+        }
+        ContainerStorageManager.uninstallGameAndContainer(context, entry).getOrThrow()
+        SnackbarManager.show(context.getString(R.string.library_uninstall_success, name))
     }
 }
