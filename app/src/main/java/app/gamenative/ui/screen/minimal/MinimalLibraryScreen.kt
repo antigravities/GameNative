@@ -53,7 +53,6 @@ import app.gamenative.ui.screen.library.appscreen.KnownConfigInstallState
 import app.gamenative.ui.screen.library.appscreen.applyKnownConfig
 import app.gamenative.ui.util.ContainerConfigTransfer
 import app.gamenative.ui.util.SnackbarManager
-import app.gamenative.utils.ContainerStorageManager
 import app.gamenative.utils.ContainerUtils
 import app.gamenative.utils.SteamGameOps
 import com.skydoves.landscapist.ImageOptions
@@ -204,39 +203,20 @@ fun MinimalLibraryScreen(
         }
     }
 
-    /**
-     * Same move as the regular build's storage manager: only the game folder moves, the
-     * container stays on internal storage. Moving to the SD card needs "Write to external
-     * storage" turned on in Settings, which is also what picks the card.
-     */
+    /** Only the game folder moves; the container stays on internal storage. */
     fun confirmMove(entry: MinimalEntry, toSdCard: Boolean) {
-        if (toSdCard && !ContainerStorageManager.isExternalStorageConfigured()) {
-            SnackbarManager.show(context.getString(R.string.container_storage_move_external_disabled))
+        if (toSdCard && !MinimalGameActions.canUseSdCard(context)) {
             overlay = null
             return
         }
-        val where = if (toSdCard) "the SD card" else "internal storage"
-        overlay = Overlay.Confirm(
-            "Move ${entry.name} to $where?\nKeep the app open until it's done.",
-            "MOVE",
-        ) {
+        overlay = Overlay.Confirm(MinimalGameActions.moveConfirmMessage(entry.name, toSdCard), "MOVE") {
             overlay = Overlay.Moving(entry, toSdCard)
             scope.launch {
-                val result = try {
-                    MinimalGameActions.moveGame(context, entry.appId, entry.name, toSdCard) { p ->
-                        (overlay as? Overlay.Moving)?.let { overlay = it.copy(progress = p) }
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Result.failure(e)
+                val storageEntry = MinimalGameActions.steamStorageEntry(entry.appId, entry.name)
+                MinimalGameActions.moveGame(context, storageEntry, entry.name, toSdCard) { p ->
+                    (overlay as? Overlay.Moving)?.let { overlay = it.copy(progress = p) }
                 }
                 overlay = null
-                result.onSuccess { SnackbarManager.show("Moved ${entry.name} to $where") }
-                    .onFailure {
-                        Timber.w(it, "Minimal: moving ${entry.appId} failed")
-                        SnackbarManager.show("Couldn't move ${entry.name}: ${it.message ?: "unknown error"}")
-                    }
                 viewModel.refreshState()
             }
         }
@@ -646,10 +626,7 @@ fun MinimalLibraryScreen(
                     viewModel.refreshState()
                 },
             )
-            is Overlay.Moving -> MinUiBusy(
-                "Moving ${o.entry.name} to ${if (o.toSdCard) "the SD card" else "internal storage"}…",
-                progress = o.progress,
-            )
+            is Overlay.Moving -> MinUiBusy(MinimalGameActions.movingMessage(o.entry.name, o.toSdCard), progress = o.progress)
             is Overlay.KnownConfig -> {
                 // installMissingComponentsForConfig publishes progress here (observable state).
                 val install = BaseAppScreen.getKnownConfigInstallState(o.entry.appId)
