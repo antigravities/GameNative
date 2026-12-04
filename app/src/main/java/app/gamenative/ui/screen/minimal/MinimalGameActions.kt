@@ -1,12 +1,15 @@
 package app.gamenative.ui.screen.minimal
 
 import android.content.Context
+import app.gamenative.R
 import app.gamenative.data.DepotInfo
 import app.gamenative.data.GameSource
 import app.gamenative.service.SteamService
 import app.gamenative.service.download.SteamDownloadMode
 import app.gamenative.utils.ContainerStorageManager
+import app.gamenative.ui.util.SnackbarManager
 import app.gamenative.utils.MarkerUtils
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import timber.log.Timber
@@ -104,19 +107,28 @@ object MinimalGameActions {
         }
     }
 
+    /** "the SD card" / "internal storage", for the move prompts and messages. */
+    fun storageLabel(toSdCard: Boolean): String = if (toSdCard) "the SD card" else "internal storage"
+
+    fun moveConfirmMessage(name: String, toSdCard: Boolean): String =
+        "Move $name to ${storageLabel(toSdCard)}?\nKeep the app open until it's done."
+
+    fun movingMessage(name: String, toSdCard: Boolean): String = "Moving $name to ${storageLabel(toSdCard)}…"
+
     /**
-     * Moves the game's install folder (not its container, which always stays internal) with the
-     * same code as the regular build's storage manager. [onProgress] gets 0..1 on the main thread.
+     * Moving to the SD card needs "Write to external storage" on in Settings, which is also what
+     * picks the card. False (after telling the user, like the regular storage manager) when it's off.
      */
-    suspend fun moveGame(
-        context: Context,
-        gameId: Int,
-        name: String,
-        toSdCard: Boolean,
-        onProgress: (Float) -> Unit,
-    ): Result<Unit> {
+    fun canUseSdCard(context: Context): Boolean {
+        if (ContainerStorageManager.isExternalStorageConfigured()) return true
+        SnackbarManager.show(context.getString(R.string.container_storage_move_external_disabled))
+        return false
+    }
+
+    /** Storage-manager entry for an installed Steam game, as the move needs it. */
+    suspend fun steamStorageEntry(gameId: Int, name: String): ContainerStorageManager.Entry {
         val installPath = withContext(Dispatchers.IO) { SteamService.getAppDirPath(gameId) }
-        val entry = ContainerStorageManager.Entry(
+        return ContainerStorageManager.Entry(
             containerId = "${GameSource.STEAM.name}_$gameId",
             displayName = name,
             gameSource = GameSource.STEAM,
@@ -125,10 +137,35 @@ object MinimalGameActions {
             status = ContainerStorageManager.Status.READY,
             installPath = installPath,
         )
+    }
+
+    /**
+     * Moves [entry]'s install folder (not its container, which always stays internal) with the
+     * regular build's storage manager code, then shows the outcome in a snackbar. [onProgress]
+     * gets 0..1 on the main thread. Shared by the library's START menu and the storage screen.
+     */
+    suspend fun moveGame(
+        context: Context,
+        entry: ContainerStorageManager.Entry,
+        name: String,
+        toSdCard: Boolean,
+        onProgress: (Float) -> Unit,
+    ) {
         val target = if (toSdCard) ContainerStorageManager.MoveTarget.EXTERNAL else ContainerStorageManager.MoveTarget.INTERNAL
-        Timber.i("Minimal: moving $gameId to $target from $installPath")
-        return ContainerStorageManager.moveGame(context, entry, target) { _, fileProgress, movedFiles, totalFiles ->
-            if (totalFiles > 0) onProgress(((movedFiles + fileProgress) / totalFiles).coerceIn(0f, 1f))
+        Timber.i("Minimal: moving ${entry.containerId} to $target from ${entry.installPath}")
+        val result = try {
+            ContainerStorageManager.moveGame(context, entry, target) { _, fileProgress, movedFiles, totalFiles ->
+                if (totalFiles > 0) onProgress(((movedFiles + fileProgress) / totalFiles).coerceIn(0f, 1f))
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
         }
+        result.onSuccess { SnackbarManager.show("Moved $name to ${storageLabel(toSdCard)}") }
+            .onFailure {
+                Timber.w(it, "Minimal: moving ${entry.containerId} failed")
+                SnackbarManager.show("Couldn't move $name: ${it.message ?: "unknown error"}")
+            }
     }
 }
