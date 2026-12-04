@@ -1,6 +1,8 @@
 package app.gamenative.ui.screen.minimal
 
+import android.content.Context
 import android.util.LruCache
+import dagger.hilt.android.qualifiers.ApplicationContext
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.gamenative.PluviaApp
@@ -34,6 +36,7 @@ import kotlinx.coroutines.withContext
 @HiltViewModel
 class MinimalLibraryViewModel @Inject constructor(
     private val steamAppDao: SteamAppDao,
+    @ApplicationContext private val appContext: Context,
 ) : ViewModel() {
 
     // Last (id, receivedPics) set seen, so install state is re-read only when it can change.
@@ -57,6 +60,7 @@ class MinimalLibraryViewModel @Inject constructor(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     private val installedIds = MutableStateFlow<Set<Int>>(emptySet())
+    private val storage = MutableStateFlow<Map<Int, GameStorage>>(emptyMap())
     private val downloadProgress = MutableStateFlow<Map<Int, Int>>(emptyMap())
     private val pausedIds = MutableStateFlow<Set<Int>>(emptySet())
 
@@ -79,8 +83,9 @@ class MinimalLibraryViewModel @Inject constructor(
         MinimalCollectionSelection.selectedAppIds.filterNotNull(),
         installedIds,
         downloadState,
-    ) { r, collection, installed, dl ->
-        buildMinimalLibrary(r, collection, installed, dl.progress, dl.paused, dl.starting)
+        storage,
+    ) { r, collection, installed, dl, where ->
+        buildMinimalLibrary(r, collection, installed, dl.progress, dl.paused, dl.starting, where)
     }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), MinimalLibraryContent.Empty)
@@ -103,12 +108,18 @@ class MinimalLibraryViewModel @Inject constructor(
 
     private fun refreshInstalled(ids: List<Int> = rows.value.map { it.id }) {
         viewModelScope.launch {
-            val (installed, paused) = withContext(Dispatchers.IO) {
-                ids.filterTo(HashSet()) { SteamService.isAppInstalled(it) } to
-                    ids.filterTo(HashSet()) { MinimalGameActions.isResumable(it) }
+            val (installed, paused, where) = withContext(Dispatchers.IO) {
+                val installed = ids.filterTo(HashSet()) { SteamService.isAppInstalled(it) }
+                Triple(
+                    installed,
+                    ids.filterTo(HashSet()) { MinimalGameActions.isResumable(it) },
+                    // Only installed games can be moved, so only they need a location.
+                    installed.associateWith { MinimalGameActions.storageOf(appContext, it) },
+                )
             }
             installedIds.value = installed
             pausedIds.value = paused
+            storage.value = where
         }
     }
 
