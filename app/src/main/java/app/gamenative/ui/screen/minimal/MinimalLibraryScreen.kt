@@ -448,8 +448,14 @@ fun MinimalLibraryScreen(
                         e.downloadPercent != null -> "${e.downloadPercent}%"
                         e.paused -> "PAUSED"
                         e.orphan -> "REMOVED"
-                        e.storage == GameStorage.SD_CARD -> "SD"
                         else -> null
+                    }
+                },
+                leading = { e ->
+                    if (e.storage == GameStorage.SD_CARD) {
+                        { color, size -> MinUiSdCardGlyph(color, size) }
+                    } else {
+                        null
                     }
                 },
                 dimmed = { e -> e.orphan || (!e.installed && e.downloadPercent == null && !e.starting) },
