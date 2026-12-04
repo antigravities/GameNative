@@ -6,6 +6,10 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.LaunchedEffect
@@ -43,6 +47,8 @@ fun <T> MinUiList(
     onPageSize: (Int) -> Unit = {},
     /** Long-press selects the row, then calls this (touch equivalent of Y). Null = disabled. */
     onLongPress: ((Int) -> Unit)? = null,
+    /** Small glyph drawn before the label, in the label's colour. Null = none. */
+    leading: (T) -> (@Composable (color: Color, size: Dp) -> Unit)? = { null },
 ) {
     val m = rememberMinUiMetrics()
     val scroll = rememberLazyListState()
@@ -67,6 +73,7 @@ fun <T> MinUiList(
                 val selected = index == state.selected
                 MinUiRow(
                     text = label(item),
+                    leading = leading(item),
                     trailing = trailing(item),
                     selected = selected,
                     dimmed = dimmed(item),
@@ -87,6 +94,7 @@ fun <T> MinUiList(
 @Composable
 private fun MinUiRow(
     text: String,
+    leading: (@Composable (color: Color, size: Dp) -> Unit)?,
     trailing: String?,
     selected: Boolean,
     dimmed: Boolean,
@@ -116,18 +124,26 @@ private fun MinUiRow(
                 .padding(horizontal = m.gutter * 0.75f),
             contentAlignment = Alignment.CenterStart,
         ) {
-            Text(
-                text = text,
-                color = when {
-                    selected -> MinUiColors.PillText
-                    dimmed -> MinUiColors.Dim
-                    else -> MinUiColors.Text
-                },
-                fontFamily = MinUiFont,
-                fontSize = m.text,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            val color = when {
+                selected -> MinUiColors.PillText
+                dimmed -> MinUiColors.Dim
+                else -> MinUiColors.Text
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (leading != null) {
+                    val size = with(LocalDensity.current) { m.text.toDp() }
+                    leading(color, size)
+                    Spacer(Modifier.width(m.gutter * 0.3f))
+                }
+                Text(
+                    text = text,
+                    color = color,
+                    fontFamily = MinUiFont,
+                    fontSize = m.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         if (trailing != null) {
             Text(

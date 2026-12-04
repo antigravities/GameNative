@@ -13,7 +13,10 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.unit.Dp
 import timber.log.Timber
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -169,6 +172,33 @@ fun MinUiWifiPill(modifier: Modifier = Modifier) {
                 // Not on Wi-Fi: strike through the dimmed glyph.
                 drawLine(MinUiColors.Text, Offset(size.width * 0.12f, size.height * 0.1f), Offset(size.width * 0.88f, size.height * 0.9f), stroke, StrokeCap.Round)
             }
+        }
+    }
+}
+
+/** SD card outline (clipped top-right corner, three contacts), for games installed on the card. */
+@Composable
+fun MinUiSdCardGlyph(color: Color, size: Dp, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier.size(size)) {
+        val s = this.size.minDimension
+        val stroke = s * 0.09f
+        val left = s * 0.2f
+        val right = s * 0.8f
+        val top = s * 0.08f
+        val bottom = s * 0.92f
+        val notch = s * 0.2f
+        val card = Path().apply {
+            moveTo(left, top)
+            lineTo(right - notch, top)
+            lineTo(right, top + notch)
+            lineTo(right, bottom)
+            lineTo(left, bottom)
+            close()
+        }
+        drawPath(card, color, style = Stroke(stroke, join = StrokeJoin.Round))
+        for (i in 0..2) {
+            val x = left + s * (0.13f + 0.12f * i)
+            drawLine(color, Offset(x, top + s * 0.12f), Offset(x, top + s * 0.28f), stroke * 0.8f, StrokeCap.Round)
         }
     }
 }
