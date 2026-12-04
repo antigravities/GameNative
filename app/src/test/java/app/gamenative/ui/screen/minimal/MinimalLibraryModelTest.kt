@@ -79,4 +79,14 @@ class MinimalLibraryModelTest {
         assertEquals(42, c.entries.single { it.appId == 1 }.downloadPercent)
         assertNull(c.entries.single { it.appId == 2 }.downloadPercent)
     }
+
+    @Test fun storageOnlyReportedForInstalledGames() {
+        val rows = listOf(row(1, "A"), row(2, "B"), row(3, "C"))
+        val storage = mapOf(1 to GameStorage.SD_CARD, 2 to GameStorage.INTERNAL, 3 to GameStorage.SD_CARD)
+        val c = buildMinimalLibrary(rows, setOf(1, 2, 3), setOf(1, 2), emptyMap(), storage = storage)
+        assertEquals(GameStorage.SD_CARD, c.entries.single { it.appId == 1 }.storage)
+        assertEquals(GameStorage.INTERNAL, c.entries.single { it.appId == 2 }.storage)
+        // Not installed: a stale location must not offer a move.
+        assertEquals(GameStorage.UNKNOWN, c.entries.single { it.appId == 3 }.storage)
+    }
 }
