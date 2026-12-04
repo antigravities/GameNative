@@ -53,6 +53,7 @@ import app.gamenative.ui.screen.library.appscreen.KnownConfigInstallState
 import app.gamenative.ui.screen.library.appscreen.applyKnownConfig
 import app.gamenative.ui.util.ContainerConfigTransfer
 import app.gamenative.ui.util.SnackbarManager
+import app.gamenative.utils.ContainerStorageManager
 import app.gamenative.utils.ContainerUtils
 import app.gamenative.utils.SteamGameOps
 import com.skydoves.landscapist.ImageOptions
@@ -89,6 +90,9 @@ private sealed interface Overlay {
 
     /** Applying an imported config file; shows component install progress. */
     data class ImportConfig(val entry: MinimalEntry) : Overlay
+
+    /** Moving the game's files between internal storage and the SD card; [progress] is 0..1. */
+    data class Moving(val entry: MinimalEntry, val toSdCard: Boolean, val progress: Float = 0f) : Overlay
 }
 
 private fun steamAppId(gameId: Int) = "${GameSource.STEAM.name}_$gameId"
@@ -156,6 +160,8 @@ fun MinimalLibraryScreen(
     val selectedEntry: MinimalEntry? = entries.getOrNull(listState.selected)
 
     var overlay by remember { mutableStateOf<Overlay?>(null) }
+    // A move can take a while on a slow card; don't let the screen sleep in the middle of it.
+    KeepScreenOnWhile(overlay is Overlay.Moving)
 
     // --- Actions ---------------------------------------------------------------------------
 
@@ -192,6 +198,44 @@ fun MinimalLibraryScreen(
     fun confirmCancelDownload(entry: MinimalEntry) {
         overlay = Overlay.Confirm("Cancel the download of ${entry.name}?\nDownloaded files will be deleted.", "DELETE") {
             runBusy("Cancelling…") { SteamGameOps.cancelDownload(entry.appId) }
+        }
+    }
+
+    /**
+     * Same move as the regular build's storage manager: only the game folder moves, the
+     * container stays on internal storage. Moving to the SD card needs "Write to external
+     * storage" turned on in Settings, which is also what picks the card.
+     */
+    fun confirmMove(entry: MinimalEntry, toSdCard: Boolean) {
+        if (toSdCard && !ContainerStorageManager.isExternalStorageConfigured()) {
+            SnackbarManager.show(context.getString(R.string.container_storage_move_external_disabled))
+            overlay = null
+            return
+        }
+        val where = if (toSdCard) "the SD card" else "internal storage"
+        overlay = Overlay.Confirm(
+            "Move ${entry.name} to $where?\nKeep the app open until it's done.",
+            "MOVE",
+        ) {
+            overlay = Overlay.Moving(entry, toSdCard)
+            scope.launch {
+                val result = try {
+                    MinimalGameActions.moveGame(context, entry.appId, entry.name, toSdCard) { p ->
+                        (overlay as? Overlay.Moving)?.let { overlay = it.copy(progress = p) }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Result.failure(e)
+                }
+                overlay = null
+                result.onSuccess { SnackbarManager.show("Moved ${entry.name} to $where") }
+                    .onFailure {
+                        Timber.w(it, "Minimal: moving ${entry.appId} failed")
+                        SnackbarManager.show("Couldn't move ${entry.name}: ${it.message ?: "unknown error"}")
+                    }
+                viewModel.refreshState()
+            }
         }
     }
 
@@ -404,6 +448,7 @@ fun MinimalLibraryScreen(
                         e.downloadPercent != null -> "${e.downloadPercent}%"
                         e.paused -> "PAUSED"
                         e.orphan -> "REMOVED"
+                        e.storage == GameStorage.SD_CARD -> "SD"
                         else -> null
                     }
                 },
@@ -487,6 +532,9 @@ fun MinimalLibraryScreen(
                         if (!e.orphan) add("Known config, keep driver/Proton" to { useKnownConfig(e, keepRuntime = true) })
                         if (e.installed) add("Import config" to { importConfig(e) })
                         if (e.installed) add("Export config" to { exportConfig(e) })
+                        val idle = e.downloadPercent == null && !e.paused && !e.starting
+                        if (e.installed && idle && e.storage == GameStorage.INTERNAL) add("Move to SD card" to { confirmMove(e, toSdCard = true) })
+                        if (e.installed && idle && e.storage == GameStorage.SD_CARD) add("Move to internal storage" to { confirmMove(e, toSdCard = false) })
                         if (e.downloadPercent != null || e.paused || e.starting) add("Cancel download" to { confirmCancelDownload(e) })
                         if (e.installed) add("Uninstall" to { confirmUninstall(e) })
                     }
@@ -581,6 +629,10 @@ fun MinimalLibraryScreen(
                 }
             }
             is Overlay.Busy -> MinUiBusy(o.message)
+            is Overlay.Moving -> MinUiBusy(
+                "Moving ${o.entry.name} to ${if (o.toSdCard) "the SD card" else "internal storage"}…",
+                progress = o.progress,
+            )
             is Overlay.KnownConfig -> {
                 // installMissingComponentsForConfig publishes progress here (observable state).
                 val install = BaseAppScreen.getKnownConfigInstallState(o.entry.appId)
