@@ -37,7 +37,6 @@ import app.gamenative.data.GameSource
 import app.gamenative.ui.util.SnackbarManager
 import app.gamenative.utils.ContainerStorageManager
 import app.gamenative.utils.ContainerStorageManager.Entry
-import app.gamenative.utils.ContainerStorageManager.MoveTarget
 import app.gamenative.utils.ContainerStorageManager.StorageLocation
 import app.gamenative.utils.ContainerStorageManager.VolumeInfo
 import kotlinx.coroutines.CancellationException
@@ -143,29 +142,13 @@ fun MinimalStorageScreen(onClose: () -> Unit) {
 
     fun move(row: StorageRow, toSdCard: Boolean) {
         val name = row.entry.name(context)
-        val where = if (toSdCard) "the SD card" else "internal storage"
-        overlay = StorageOverlay.Confirm("Move $name to $where?\nKeep the app open until it's done.", "MOVE") {
+        overlay = StorageOverlay.Confirm(MinimalGameActions.moveConfirmMessage(name, toSdCard), "MOVE") {
             overlay = StorageOverlay.Moving(name, toSdCard)
             scope.launch {
-                val target = if (toSdCard) MoveTarget.EXTERNAL else MoveTarget.INTERNAL
-                val result = try {
-                    ContainerStorageManager.moveGame(context, row.entry, target) { _, fileProgress, movedFiles, totalFiles ->
-                        if (totalFiles > 0) {
-                            val p = ((movedFiles + fileProgress) / totalFiles).coerceIn(0f, 1f)
-                            (overlay as? StorageOverlay.Moving)?.let { overlay = it.copy(progress = p) }
-                        }
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Result.failure(e)
+                MinimalGameActions.moveGame(context, row.entry, name, toSdCard) { p ->
+                    (overlay as? StorageOverlay.Moving)?.let { overlay = it.copy(progress = p) }
                 }
                 overlay = null
-                result.onSuccess { SnackbarManager.show("Moved $name to $where") }
-                    .onFailure {
-                        Timber.w(it, "Minimal: moving ${row.entry.containerId} failed")
-                        SnackbarManager.show("Couldn't move $name: ${it.message ?: "unknown error"}")
-                    }
                 reload()
             }
         }
@@ -205,10 +188,11 @@ fun MinimalStorageScreen(onClose: () -> Unit) {
         val e = row.entry
         when {
             ContainerStorageManager.canMoveToExternal(context, e) -> add("Move to SD card" to { move(row, toSdCard = true) })
+            // Card setting off: offered anyway so the snackbar can say how to turn it on.
             movableIfCardWereOn(row) -> add(
                 "Move to SD card" to {
                     overlay = null
-                    SnackbarManager.show(context.getString(R.string.container_storage_move_external_disabled))
+                    MinimalGameActions.canUseSdCard(context)
                 },
             )
         }
@@ -331,10 +315,7 @@ fun MinimalStorageScreen(onClose: () -> Unit) {
                 onDismiss = { overlay = null },
             )
             is StorageOverlay.Busy -> MinUiBusy(o.message)
-            is StorageOverlay.Moving -> MinUiBusy(
-                "Moving ${o.name} to ${if (o.toSdCard) "the SD card" else "internal storage"}…",
-                progress = o.progress,
-            )
+            is StorageOverlay.Moving -> MinUiBusy(MinimalGameActions.movingMessage(o.name, o.toSdCard), progress = o.progress)
         }
     }
 }
