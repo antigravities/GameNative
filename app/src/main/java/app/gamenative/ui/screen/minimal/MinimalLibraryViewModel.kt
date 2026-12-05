@@ -67,6 +67,9 @@ class MinimalLibraryViewModel @Inject constructor(
 
     /** Installed games whose container is archived (prefix deleted, saves in Steam Cloud). */
     private val archivedIds = MutableStateFlow<Set<Int>>(emptySet())
+
+    /** Installed games whose saves sync with Steam Cloud (the ones that can be archived). */
+    private val cloudIds = MutableStateFlow<Set<Int>>(emptySet())
     private val downloadProgress = MutableStateFlow<Map<Int, Int>>(emptyMap())
     private val pausedIds = MutableStateFlow<Set<Int>>(emptySet())
 
@@ -84,9 +87,9 @@ class MinimalLibraryViewModel @Inject constructor(
         DownloadState(progress, paused, starting.keys)
     }
 
-    private data class DiskState(val storage: Map<Int, GameStorage>, val archived: Set<Int>)
+    private data class DiskState(val storage: Map<Int, GameStorage>, val archived: Set<Int>, val cloud: Set<Int>)
 
-    private val diskState = combine(storage, archivedIds) { where, archived -> DiskState(where, archived) }
+    private val diskState = combine(storage, archivedIds, cloudIds) { where, archived, cloud -> DiskState(where, archived, cloud) }
 
     val state: StateFlow<MinimalLibraryContent> = combine(
         rows,
@@ -95,7 +98,7 @@ class MinimalLibraryViewModel @Inject constructor(
         downloadState,
         diskState,
     ) { r, collection, installed, dl, disk ->
-        buildMinimalLibrary(r, collection, installed, dl.progress, dl.paused, dl.starting, disk.storage, disk.archived)
+        buildMinimalLibrary(r, collection, installed, dl.progress, dl.paused, dl.starting, disk.storage, disk.archived, disk.cloud)
     }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), MinimalLibraryContent.Empty)
@@ -126,12 +129,14 @@ class MinimalLibraryViewModel @Inject constructor(
                     // Only installed games can be moved or archived, so only they need checking.
                     storage = installed.associateWith { MinimalGameActions.storageOf(appContext, it) },
                     archived = installed.filterTo(HashSet()) { MinimalArchive.isArchived(appContext, it) },
+                    cloud = installed.filterTo(HashSet()) { MinimalArchive.isCloudGame(it) },
                 )
             }
             installedIds.value = disk.installed
             pausedIds.value = disk.paused
             storage.value = disk.storage
             archivedIds.value = disk.archived
+            cloudIds.value = disk.cloud
         }
     }
 
@@ -140,6 +145,7 @@ class MinimalLibraryViewModel @Inject constructor(
         val paused: Set<Int>,
         val storage: Map<Int, GameStorage>,
         val archived: Set<Int>,
+        val cloud: Set<Int>,
     )
 
     /** Last launch time per app id ("STEAM_123" -> epoch ms), for the storage screen's archive menu. */

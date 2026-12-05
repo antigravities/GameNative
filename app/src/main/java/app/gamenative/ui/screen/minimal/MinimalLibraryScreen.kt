@@ -3,6 +3,7 @@ package app.gamenative.ui.screen.minimal
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
+import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -77,7 +78,12 @@ private fun personaLabel(state: EPersonaState): String = when (state) {
 }
 
 private sealed interface Overlay {
-    data class Confirm(val message: String, val confirmLabel: String, val onConfirm: () -> Unit) : Overlay
+    data class Confirm(
+        val message: String,
+        val confirmLabel: String,
+        val note: String? = null,
+        val onConfirm: () -> Unit,
+    ) : Overlay
     data object Menu : Overlay
     data object Status : Overlay
     data object Apps : Overlay
@@ -234,6 +240,33 @@ fun MinimalLibraryScreen(
                 onClickPlay(steamAppId(entry.appId), false)
             } else {
                 SnackbarManager.show("Couldn't rebuild the container for ${entry.name}")
+            }
+        }
+    }
+
+    /** Same as the storage screen's "Archive container": confirm, sync with Steam Cloud, then delete the prefix. */
+    fun confirmArchive(entry: MinimalEntry) {
+        if (!SteamService.isConnected) {
+            overlay = null
+            SnackbarManager.show("Connect to Steam to archive containers")
+            return
+        }
+        scope.launch {
+            val bytes = MinimalArchive.prefixBytes(context, entry.appId)
+            val target = ArchiveCandidate(entry.appId, entry.name, cloud = true, archived = false, lastPlayed = 0L, containerBytes = bytes)
+            overlay = Overlay.Confirm(
+                MinimalArchive.confirmMessage(context, listOf(target), window = null),
+                "ARCHIVE",
+                note = MinimalArchive.CONFIRM_NOTE,
+            ) {
+                runBusy("Syncing ${entry.name} with Steam Cloud…") {
+                    when (val r = MinimalArchive.archive(context, entry.appId)) {
+                        is ArchiveResult.Archived -> SnackbarManager.show(
+                            "Archived ${entry.name}, freed ${Formatter.formatShortFileSize(context, r.bytesFreed)}",
+                        )
+                        is ArchiveResult.Skipped -> SnackbarManager.show("Didn't archive ${entry.name}: ${r.reason}")
+                    }
+                }
             }
         }
     }
@@ -518,6 +551,7 @@ fun MinimalLibraryScreen(
                 confirmLabel = o.confirmLabel,
                 onConfirm = o.onConfirm,
                 onDismiss = { overlay = null },
+                note = o.note,
             )
             Overlay.Menu -> {
                 // The selected game's actions first under its name, then everything that isn't
@@ -540,6 +574,7 @@ fun MinimalLibraryScreen(
                         val idle = e.downloadPercent == null && !e.paused && !e.starting
                         if (e.installed && idle && e.storage == GameStorage.INTERNAL) add("Move to SD card" to { confirmMove(e, toSdCard = true) })
                         if (e.installed && idle && e.storage == GameStorage.SD_CARD) add("Move to internal storage" to { confirmMove(e, toSdCard = false) })
+                        if (e.installed && idle && e.cloudSaves && !e.archived) add("Archive container" to { confirmArchive(e) })
                         if (e.downloadPercent != null || e.paused || e.starting) add("Cancel download" to { confirmCancelDownload(e) })
                         if (e.installed) add("Uninstall" to { confirmUninstall(e) })
                         if (size > start) headings[start] = e.name.uppercase()
