@@ -519,9 +519,11 @@ fun MinimalLibraryScreen(
                 onConfirm = o.onConfirm,
                 onDismiss = { overlay = null },
             )
-            Overlay.Menu -> MinUiMenu(
-                title = selectedEntry?.name ?: "Menu",
-                items = buildList {
+            Overlay.Menu -> {
+                // The selected game's actions first under its name, then everything that isn't
+                // about one game under GENERAL, so it's clear which is which.
+                val headings = mutableMapOf<Int, String>()
+                val items = buildList {
                     // First (so preselected) while offline: START, A reconnects.
                     if (MinUiSteamConnection.isOffline && !MinUiSteamConnection.isConnecting) {
                         add("Reconnect to Steam" to {
@@ -529,6 +531,20 @@ fun MinimalLibraryScreen(
                             MinUiSteamConnection.retry()
                         })
                     }
+                    selectedEntry?.let { e ->
+                        val start = size
+                        if (!e.orphan) add("Use known config" to { useKnownConfig(e) })
+                        if (!e.orphan) add("Known config, keep driver/Proton" to { useKnownConfig(e, keepRuntime = true) })
+                        if (e.installed) add("Import config" to { importConfig(e) })
+                        if (e.installed) add("Export config" to { exportConfig(e) })
+                        val idle = e.downloadPercent == null && !e.paused && !e.starting
+                        if (e.installed && idle && e.storage == GameStorage.INTERNAL) add("Move to SD card" to { confirmMove(e, toSdCard = true) })
+                        if (e.installed && idle && e.storage == GameStorage.SD_CARD) add("Move to internal storage" to { confirmMove(e, toSdCard = false) })
+                        if (e.downloadPercent != null || e.paused || e.starting) add("Cancel download" to { confirmCancelDownload(e) })
+                        if (e.installed) add("Uninstall" to { confirmUninstall(e) })
+                        if (size > start) headings[start] = e.name.uppercase()
+                    }
+                    headings[size] = "GENERAL"
                     add("Change collection" to {
                         overlay = null
                         onChangeCollection()
@@ -542,17 +558,6 @@ fun MinimalLibraryScreen(
                             SnackbarManager.show("Can't refresh while offline")
                         }
                     })
-                    selectedEntry?.let { e ->
-                        if (!e.orphan) add("Use known config" to { useKnownConfig(e) })
-                        if (!e.orphan) add("Known config, keep driver/Proton" to { useKnownConfig(e, keepRuntime = true) })
-                        if (e.installed) add("Import config" to { importConfig(e) })
-                        if (e.installed) add("Export config" to { exportConfig(e) })
-                        val idle = e.downloadPercent == null && !e.paused && !e.starting
-                        if (e.installed && idle && e.storage == GameStorage.INTERNAL) add("Move to SD card" to { confirmMove(e, toSdCard = true) })
-                        if (e.installed && idle && e.storage == GameStorage.SD_CARD) add("Move to internal storage" to { confirmMove(e, toSdCard = false) })
-                        if (e.downloadPercent != null || e.paused || e.starting) add("Cancel download" to { confirmCancelDownload(e) })
-                        if (e.installed) add("Uninstall" to { confirmUninstall(e) })
-                    }
                     add("Storage" to { overlay = Overlay.Storage })
                     add("Steam status: ${personaLabel(PrefManager.personaState)}" to {
                         overlay = Overlay.Status
@@ -606,9 +611,14 @@ fun MinimalLibraryScreen(
                             onLogout()
                         }
                     })
-                },
-                onDismiss = { overlay = null },
-            )
+                }
+                MinUiMenu(
+                    title = "Menu",
+                    items = items,
+                    headings = headings,
+                    onDismiss = { overlay = null },
+                )
+            }
             // Same choices as the regular build's status picker; Invisible = appear offline.
             Overlay.Status -> MinUiMenu(
                 title = "Steam status",

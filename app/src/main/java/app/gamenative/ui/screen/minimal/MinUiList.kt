@@ -3,6 +3,7 @@ package app.gamenative.ui.screen.minimal
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -53,6 +54,8 @@ fun <T> MinUiList(
     leading: (T) -> (@Composable (color: Color, size: Dp) -> Unit)? = { null },
     /** Custom content at the end of the row (after [trailing]), e.g. aligned size columns. */
     trailingContent: ((T) -> @Composable () -> Unit)? = null,
+    /** Non-null makes the row a dim section heading with this text (never selected, taps ignored). */
+    heading: (T) -> String? = { null },
 ) {
     val m = rememberMinUiMetrics()
     val scroll = rememberLazyListState()
@@ -75,6 +78,11 @@ fun <T> MinUiList(
             items(count = items.size) { index ->
                 val item = items[index]
                 val selected = index == state.selected
+                val headingText = heading(item)
+                if (headingText != null) {
+                    MinUiHeadingRow(headingText)
+                    return@items
+                }
                 MinUiRow(
                     text = label(item),
                     leading = leading(item),
@@ -130,6 +138,35 @@ private fun MinUiRow(
             }
             trailingContent()
         }
+    }
+}
+
+/** Dim small caps label over a thin rule, sitting at the bottom of a normal-height row. */
+@Composable
+private fun MinUiHeadingRow(text: String) {
+    val m = rememberMinUiMetrics()
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(m.rowHeight)
+            .padding(horizontal = m.gutter * 0.75f),
+        verticalArrangement = Arrangement.Bottom,
+    ) {
+        Text(
+            text = text,
+            color = MinUiColors.Dim,
+            fontFamily = MinUiFont,
+            fontSize = m.smallText * 0.8f,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Box(
+            modifier = Modifier
+                .padding(top = m.gutter * 0.15f, bottom = m.gutter * 0.2f)
+                .fillMaxWidth()
+                .height(m.gutter * 0.08f)
+                .background(MinUiColors.HintPill),
+        )
     }
 }
 
