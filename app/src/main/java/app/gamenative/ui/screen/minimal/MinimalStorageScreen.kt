@@ -31,6 +31,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import app.gamenative.R
+import app.gamenative.data.GameSource
+import app.gamenative.service.SteamService
 import app.gamenative.ui.util.SnackbarManager
 import app.gamenative.utils.ContainerStorageManager
 import app.gamenative.utils.ContainerStorageManager.Entry
@@ -42,8 +44,16 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 
-/** One storage-manager row plus where its game files live (for the SD glyph and the move actions). */
-private data class StorageRow(val entry: Entry, val location: StorageLocation)
+/**
+ * One storage-manager row plus where its game files live (for the SD glyph and the move actions)
+ * and, for a usable container, what archiving needs to know about it.
+ */
+private data class StorageRow(val entry: Entry, val location: StorageLocation, val archive: ArchiveCandidate?)
+
+private val StorageRow.archived: Boolean get() = archive?.archived == true
+
+/** Cloud game with a live container: can be archived. */
+private val StorageRow.archivable: Boolean get() = archive?.let { it.cloud && !it.archived } == true
 
 private data class StorageScan(
     val rows: List<StorageRow>,
@@ -53,15 +63,42 @@ private data class StorageScan(
 
 private sealed interface StorageOverlay {
     data class Actions(val row: StorageRow) : StorageOverlay
-    data class Confirm(val message: String, val confirmLabel: String, val onConfirm: () -> Unit) : StorageOverlay
+    data class Confirm(
+        val message: String,
+        val confirmLabel: String,
+        val note: String? = null,
+        val onConfirm: () -> Unit,
+    ) : StorageOverlay
     data class Busy(val message: String) : StorageOverlay
     data class Moving(val name: String, val toSdCard: Boolean, val progress: Float = 0f) : StorageOverlay
+    data object ArchiveMenu : StorageOverlay
+
+    /** Archiving game [index] (0-based) of [total]; [stopping] once B asked to stop after it. */
+    data class Archiving(val name: String, val index: Int, val total: Int, val stopping: Boolean = false) : StorageOverlay
 }
 
-private suspend fun scanStorage(context: Context): StorageScan = withContext(Dispatchers.IO) {
+/** Archive facts for a container that's in a usable state; Steam is the only store with cloud saves here. */
+private fun archiveCandidate(context: Context, e: Entry, playHistory: Map<String, Long>): ArchiveCandidate? {
+    if (!e.hasContainer || e.status != ContainerStorageManager.Status.READY) return null
+    val id = ContainerStorageManager.normalizeContainerId(e.containerId)
+    val steamId = ContainerStorageManager.extractGameId(id)
+        ?.takeIf { (e.gameSource ?: ContainerStorageManager.detectGameSource(id)) == GameSource.STEAM }
+    return ArchiveCandidate(
+        gameId = steamId ?: -1,
+        name = e.name(context),
+        cloud = steamId != null && MinimalArchive.isCloudGame(steamId),
+        archived = steamId != null && MinimalArchive.isArchived(context, steamId),
+        lastPlayed = playHistory[id] ?: 0L,
+        containerBytes = e.containerSizeBytes,
+    )
+}
+
+private suspend fun scanStorage(context: Context, playHistory: Map<String, Long>): StorageScan = withContext(Dispatchers.IO) {
     val entries = ContainerStorageManager.loadEntries(context)
     StorageScan(
-        rows = entries.map { StorageRow(it, ContainerStorageManager.getStorageLocation(context, it)) },
+        rows = entries.map {
+            StorageRow(it, ContainerStorageManager.getStorageLocation(context, it), archiveCandidate(context, it, playHistory))
+        },
         internal = ContainerStorageManager.getInternalVolumeInfo(context),
         external = ContainerStorageManager.getExternalVolumeInfo(context),
     )
@@ -74,14 +111,32 @@ private fun movableIfCardWereOn(row: StorageRow): Boolean =
 private fun Entry.name(context: Context): String =
     displayName.ifBlank { context.getString(R.string.container_storage_unknown_container) }
 
+/** "Archive 4 containers not played in 30 days?" etc., with the size it frees and the internet warning. */
+private fun archiveConfirmMessage(context: Context, targets: List<ArchiveCandidate>, window: ArchiveWindow?): String {
+    val size = Formatter.formatShortFileSize(context, targets.sumOf { it.containerBytes })
+    val single = targets.singleOrNull()
+    val question = when {
+        window == null && single != null -> "Archive the container for ${single.name}?"
+        window == ArchiveWindow.All -> "Archive all ${targets.size} cloud game containers?"
+        else -> "Archive ${targets.size} containers ${window?.label?.replaceFirstChar { it.lowercase() }}?"
+    }
+    val games = if (single != null) single.name else "these games"
+    return "$question\nFrees about $size.\n\n" +
+        "You'll need internet the next time you play $games, to rebuild the container and download your saves."
+}
+
+private const val ARCHIVE_NOTE = "Each game syncs with Steam Cloud first and is skipped if that fails. Settings are kept."
+
 /**
  * Minimal UI storage manager: free space on internal storage and the SD card at the top (fixed),
  * then every game / container from the regular storage manager's scan, biggest first, with game
- * files and container size in two columns. A opens move / remove / uninstall for the selection,
- * B closes. Full-screen overlay; render it as a sibling of the caller's key-handling root.
+ * files and container size in two columns. A opens move / remove / uninstall / archive for the
+ * selection, START archives several cloud games' containers at once, B closes. Full-screen
+ * overlay; render it as a sibling of the caller's key-handling root.
+ * [loadPlayHistory] gives the last launch per app id ("STEAM_123"), for "not played in…".
  */
 @Composable
-fun MinimalStorageScreen(onClose: () -> Unit) {
+fun MinimalStorageScreen(loadPlayHistory: suspend () -> Map<String, Long>, onClose: () -> Unit) {
     val m = rememberMinUiMetrics()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -94,7 +149,7 @@ fun MinimalStorageScreen(onClose: () -> Unit) {
     fun reload() {
         scope.launch {
             val result = try {
-                scanStorage(context)
+                scanStorage(context, loadPlayHistory())
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -111,8 +166,9 @@ fun MinimalStorageScreen(onClose: () -> Unit) {
     val rows = scan?.rows.orEmpty()
     val selected = rows.getOrNull(listState.selected)
 
-    // A move can take a while on a slow card; don't let the screen sleep in the middle of it.
-    KeepScreenOnWhile(overlay is StorageOverlay.Moving)
+    // A move can take a while on a slow card, and archiving syncs each game first; don't let the
+    // screen sleep in the middle of either.
+    KeepScreenOnWhile(overlay is StorageOverlay.Moving || overlay is StorageOverlay.Archiving)
 
     /** Run [block] behind a busy screen, then rescan so sizes and locations are current. */
     fun runBusy(message: String, block: suspend () -> Unit) = launchMinUiBusy(
@@ -166,6 +222,66 @@ fun MinimalStorageScreen(onClose: () -> Unit) {
         }
     }
 
+    // Set by B while archiving; checked between games so a game is never left half done.
+    var stopArchiving by remember { mutableStateOf(false) }
+
+    /** Archives [targets] one by one (sync first, skip on failure), then reports and rescans. */
+    fun runArchive(targets: List<ArchiveCandidate>) {
+        stopArchiving = false
+        scope.launch {
+            var freed = 0L
+            var archived = 0
+            val skipped = mutableListOf<String>()
+            for ((i, t) in targets.withIndex()) {
+                if (stopArchiving) break
+                overlay = StorageOverlay.Archiving(t.name, i, targets.size)
+                when (
+                    val r = try {
+                        MinimalArchive.archive(context, t.gameId)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Timber.w(e, "Minimal: archiving ${t.gameId} failed")
+                        ArchiveResult.Skipped(e.message ?: "error")
+                    }
+                ) {
+                    is ArchiveResult.Archived -> {
+                        archived++
+                        freed += r.bytesFreed
+                    }
+                    is ArchiveResult.Skipped -> skipped += "${t.name} (${r.reason})"
+                }
+            }
+            overlay = null
+            SnackbarManager.show(
+                buildString {
+                    append("Archived $archived, freed ${Formatter.formatShortFileSize(context, freed)}")
+                    if (skipped.isNotEmpty()) append(". Skipped ${skipped.joinToString()}")
+                },
+            )
+            reload()
+        }
+    }
+
+    /** Asks first (with the internet warning); Steam must be connected for the pre-archive sync. */
+    fun confirmArchive(targets: List<ArchiveCandidate>, window: ArchiveWindow?) {
+        when {
+            targets.isEmpty() -> {
+                overlay = null
+                SnackbarManager.show("Nothing to archive")
+            }
+            !SteamService.isConnected -> {
+                overlay = null
+                SnackbarManager.show("Connect to Steam to archive containers")
+            }
+            else -> overlay = StorageOverlay.Confirm(
+                archiveConfirmMessage(context, targets, window),
+                "ARCHIVE",
+                note = ARCHIVE_NOTE,
+            ) { runArchive(targets) }
+        }
+    }
+
     /** The selected row's actions, in the same order as the regular storage manager's buttons. */
     fun actionsFor(row: StorageRow): List<Pair<String, () -> Unit>> = buildList {
         val e = row.entry
@@ -181,6 +297,7 @@ fun MinimalStorageScreen(onClose: () -> Unit) {
         }
         if (ContainerStorageManager.canMoveToInternal(context, e)) add("Move to internal storage" to { move(row, toSdCard = false) })
         if (e.canUninstallGame) add("Uninstall game" to { uninstall(row) })
+        if (row.archivable) add("Archive container" to { confirmArchive(listOfNotNull(row.archive), null) })
         if (e.hasContainer) add("Remove container" to { removeContainer(row) })
     }
 
@@ -193,6 +310,8 @@ fun MinimalStorageScreen(onClose: () -> Unit) {
             }
         }
     }
+
+    val onStart: () -> Unit = { if (scan != null) overlay = StorageOverlay.ArchiveMenu }
 
     BackHandler(enabled = overlay == null, onBack = onClose)
     val focus = remember { FocusRequester() }
@@ -211,7 +330,7 @@ fun MinimalStorageScreen(onClose: () -> Unit) {
                     onPageDown = { listState = listState.pageBy(1) },
                     onA = onA,
                     onB = onClose,
-                    onStart = onClose,
+                    onStart = onStart,
                 )
                 .focusable(),
         ) {
@@ -263,7 +382,11 @@ fun MinimalStorageScreen(onClose: () -> Unit) {
                         trailingContent = { row ->
                             {
                                 SizeCell(row.entry.gameInstallSizeBytes, col)
-                                SizeCell(row.entry.containerSizeBytes.takeIf { row.entry.hasContainer }, col)
+                                if (row.archived) {
+                                    StatusCell("ARCHIVED", col)
+                                } else {
+                                    SizeCell(row.entry.containerSizeBytes.takeIf { row.entry.hasContainer }, col)
+                                }
                             }
                         },
                         modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -273,7 +396,10 @@ fun MinimalStorageScreen(onClose: () -> Unit) {
             Box(modifier = Modifier.fillMaxWidth().height(m.rowHeight)) {
                 MinUiHintBar(
                     left = listOf(MinUiHint("B", "BACK", onClose)),
-                    right = if (selected == null) emptyList() else listOf(MinUiHint("A", "ACTIONS", onA)),
+                    right = listOfNotNull(
+                        MinUiHint("START", "ARCHIVE", onStart).takeIf { scan != null },
+                        MinUiHint("A", "ACTIONS", onA).takeIf { selected != null },
+                    ),
                     modifier = Modifier.fillMaxHeight(),
                 )
             }
@@ -291,6 +417,36 @@ fun MinimalStorageScreen(onClose: () -> Unit) {
                 confirmLabel = o.confirmLabel,
                 onConfirm = o.onConfirm,
                 onDismiss = { overlay = null },
+                note = o.note,
+            )
+            StorageOverlay.ArchiveMenu -> {
+                val candidates = rows.mapNotNull { it.archive }
+                val now = System.currentTimeMillis()
+                val choices = ArchiveWindow.entries.map { it to archiveTargets(candidates, it, now) }
+                val skipped = nonCloudCount(candidates)
+                MinUiMenu(
+                    title = if (skipped > 0) "Archive · $skipped non-cloud skipped" else "Archive containers",
+                    items = choices.map { (window, targets) -> window.label to { confirmArchive(targets, window) } },
+                    detail = { i ->
+                        choices.getOrNull(i)?.second?.let { t ->
+                            "${t.size} · ${Formatter.formatShortFileSize(context, t.sumOf { it.containerBytes })}"
+                        }
+                    },
+                    onDismiss = { overlay = null },
+                )
+            }
+            is StorageOverlay.Archiving -> MinUiBusy(
+                message = "Syncing ${o.name} with Steam Cloud…\n${o.index + 1} of ${o.total}" +
+                    if (o.stopping) "\nStopping after this game" else "",
+                progress = o.index.toFloat() / o.total,
+                cancel = if (o.stopping) {
+                    null
+                } else {
+                    MinUiHint("B", "STOP AFTER THIS GAME") {
+                        stopArchiving = true
+                        (overlay as? StorageOverlay.Archiving)?.let { overlay = it.copy(stopping = true) }
+                    }
+                },
             )
             is StorageOverlay.Busy -> MinUiBusy(o.message)
             is StorageOverlay.Moving -> MinUiBusy(MinimalGameActions.movingMessage(o.name, o.toSdCard), progress = o.progress)
@@ -340,6 +496,21 @@ private fun ColumnHeading(text: String, modifier: Modifier, align: TextAlign) {
         textAlign = align,
         maxLines = 1,
         modifier = modifier,
+    )
+}
+
+/** Right-aligned dim word in a size column (e.g. ARCHIVED). */
+@Composable
+private fun StatusCell(text: String, width: Dp) {
+    val m = rememberMinUiMetrics()
+    Text(
+        text = text,
+        color = MinUiColors.Dim,
+        fontFamily = MinUiFont,
+        fontSize = m.smallText * 0.8f,
+        textAlign = TextAlign.End,
+        maxLines = 1,
+        modifier = Modifier.width(width).padding(end = m.gutter * 0.4f),
     )
 }
 

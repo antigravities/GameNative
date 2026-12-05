@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.gamenative.PluviaApp
 import app.gamenative.data.MinimalCollectionSelection
+import app.gamenative.db.dao.LibraryPlayHistoryDao
 import app.gamenative.db.dao.SteamAppDao
 import app.gamenative.events.AndroidEvent
 import app.gamenative.service.SteamService
@@ -25,6 +26,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
@@ -36,6 +38,7 @@ import kotlinx.coroutines.withContext
 @HiltViewModel
 class MinimalLibraryViewModel @Inject constructor(
     private val steamAppDao: SteamAppDao,
+    private val playHistoryDao: LibraryPlayHistoryDao,
     @ApplicationContext private val appContext: Context,
 ) : ViewModel() {
 
@@ -61,6 +64,9 @@ class MinimalLibraryViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     private val installedIds = MutableStateFlow<Set<Int>>(emptySet())
     private val storage = MutableStateFlow<Map<Int, GameStorage>>(emptyMap())
+
+    /** Installed games whose container is archived (prefix deleted, saves in Steam Cloud). */
+    private val archivedIds = MutableStateFlow<Set<Int>>(emptySet())
     private val downloadProgress = MutableStateFlow<Map<Int, Int>>(emptyMap())
     private val pausedIds = MutableStateFlow<Set<Int>>(emptySet())
 
@@ -78,14 +84,18 @@ class MinimalLibraryViewModel @Inject constructor(
         DownloadState(progress, paused, starting.keys)
     }
 
+    private data class DiskState(val storage: Map<Int, GameStorage>, val archived: Set<Int>)
+
+    private val diskState = combine(storage, archivedIds) { where, archived -> DiskState(where, archived) }
+
     val state: StateFlow<MinimalLibraryContent> = combine(
         rows,
         MinimalCollectionSelection.selectedAppIds.filterNotNull(),
         installedIds,
         downloadState,
-        storage,
-    ) { r, collection, installed, dl, where ->
-        buildMinimalLibrary(r, collection, installed, dl.progress, dl.paused, dl.starting, where)
+        diskState,
+    ) { r, collection, installed, dl, disk ->
+        buildMinimalLibrary(r, collection, installed, dl.progress, dl.paused, dl.starting, disk.storage, disk.archived)
     }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), MinimalLibraryContent.Empty)
@@ -108,19 +118,33 @@ class MinimalLibraryViewModel @Inject constructor(
 
     private fun refreshInstalled(ids: List<Int> = rows.value.map { it.id }) {
         viewModelScope.launch {
-            val (installed, paused, where) = withContext(Dispatchers.IO) {
+            val disk = withContext(Dispatchers.IO) {
                 val installed = ids.filterTo(HashSet()) { SteamService.isAppInstalled(it) }
-                Triple(
-                    installed,
-                    ids.filterTo(HashSet()) { MinimalGameActions.isResumable(it) },
-                    // Only installed games can be moved, so only they need a location.
-                    installed.associateWith { MinimalGameActions.storageOf(appContext, it) },
+                InstallScan(
+                    installed = installed,
+                    paused = ids.filterTo(HashSet()) { MinimalGameActions.isResumable(it) },
+                    // Only installed games can be moved or archived, so only they need checking.
+                    storage = installed.associateWith { MinimalGameActions.storageOf(appContext, it) },
+                    archived = installed.filterTo(HashSet()) { MinimalArchive.isArchived(appContext, it) },
                 )
             }
-            installedIds.value = installed
-            pausedIds.value = paused
-            storage.value = where
+            installedIds.value = disk.installed
+            pausedIds.value = disk.paused
+            storage.value = disk.storage
+            archivedIds.value = disk.archived
         }
+    }
+
+    private data class InstallScan(
+        val installed: Set<Int>,
+        val paused: Set<Int>,
+        val storage: Map<Int, GameStorage>,
+        val archived: Set<Int>,
+    )
+
+    /** Last launch time per app id ("STEAM_123" -> epoch ms), for the storage screen's archive menu. */
+    suspend fun playHistory(): Map<String, Long> = withContext(Dispatchers.IO) {
+        playHistoryDao.getAll().first().associate { it.appId to it.lastPlayed }
     }
 
     /** Re-read install / download state right after a user action (pause, resume, install...). */
