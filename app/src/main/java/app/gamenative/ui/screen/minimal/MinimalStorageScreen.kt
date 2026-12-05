@@ -111,22 +111,6 @@ private fun movableIfCardWereOn(row: StorageRow): Boolean =
 private fun Entry.name(context: Context): String =
     displayName.ifBlank { context.getString(R.string.container_storage_unknown_container) }
 
-/** "Archive 4 containers not played in 30 days?" etc., with the size it frees and the internet warning. */
-private fun archiveConfirmMessage(context: Context, targets: List<ArchiveCandidate>, window: ArchiveWindow?): String {
-    val size = Formatter.formatShortFileSize(context, targets.sumOf { it.containerBytes })
-    val single = targets.singleOrNull()
-    val question = when {
-        window == null && single != null -> "Archive the container for ${single.name}?"
-        window == ArchiveWindow.All -> "Archive all ${targets.size} cloud game containers?"
-        else -> "Archive ${targets.size} containers ${window?.label?.replaceFirstChar { it.lowercase() }}?"
-    }
-    val games = if (single != null) single.name else "these games"
-    return "$question\nFrees about $size.\n\n" +
-        "You'll need internet the next time you play $games, to rebuild the container and download your saves."
-}
-
-private const val ARCHIVE_NOTE = "Each game syncs with Steam Cloud first and is skipped if that fails. Settings are kept."
-
 /**
  * Minimal UI storage manager: free space on internal storage and the SD card at the top (fixed),
  * then every game / container from the regular storage manager's scan, biggest first, with game
@@ -275,9 +259,9 @@ fun MinimalStorageScreen(loadPlayHistory: suspend () -> Map<String, Long>, onClo
                 SnackbarManager.show("Connect to Steam to archive containers")
             }
             else -> overlay = StorageOverlay.Confirm(
-                archiveConfirmMessage(context, targets, window),
+                MinimalArchive.confirmMessage(context, targets, window),
                 "ARCHIVE",
-                note = ARCHIVE_NOTE,
+                note = MinimalArchive.CONFIRM_NOTE,
             ) { runArchive(targets) }
         }
     }
