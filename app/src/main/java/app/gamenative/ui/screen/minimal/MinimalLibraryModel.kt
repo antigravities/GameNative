@@ -18,6 +18,8 @@ data class MinimalEntry(
     val starting: Boolean = false,
     /** Where the installed game's files live; UNKNOWN when not installed or not movable. */
     val storage: GameStorage = GameStorage.UNKNOWN,
+    /** Container archived: launching rebuilds it and pulls the saves from Steam Cloud. */
+    val archived: Boolean = false,
 )
 
 /** Install location of a game, as far as moving it between storages is concerned. */
@@ -51,6 +53,7 @@ fun buildMinimalLibrary(
     paused: Set<Int> = emptySet(),
     starting: Set<Int> = emptySet(),
     storage: Map<Int, GameStorage> = emptyMap(),
+    archived: Set<Int> = emptySet(),
 ): MinimalLibraryContent {
     val entries = rows.asSequence()
         .filter { it.receivedPics && it.type in LAUNCHABLE_TYPES }
@@ -68,6 +71,7 @@ fun buildMinimalLibrary(
                 paused = row.id in paused && row.id !in downloading,
                 starting = row.id in starting && row.id !in downloading,
                 storage = if (isInstalled) storage[row.id] ?: GameStorage.UNKNOWN else GameStorage.UNKNOWN,
+                archived = isInstalled && row.id in archived,
             )
         }
         .sortedWith(compareBy<MinimalEntry, String>(String.CASE_INSENSITIVE_ORDER) { it.name }.thenBy { it.appId })
