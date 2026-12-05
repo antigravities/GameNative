@@ -89,4 +89,12 @@ class MinimalLibraryModelTest {
         // Not installed: a stale location must not offer a move.
         assertEquals(GameStorage.UNKNOWN, c.entries.single { it.appId == 3 }.storage)
     }
+
+    @Test fun archivedOnlyReportedForInstalledGames() {
+        val rows = listOf(row(1, "A"), row(2, "B"))
+        val c = buildMinimalLibrary(rows, setOf(1, 2), setOf(1), emptyMap(), archived = setOf(1, 2))
+        assertEquals(true, c.entries.single { it.appId == 1 }.archived)
+        // Not installed: nothing to launch, so nothing to restore.
+        assertEquals(false, c.entries.single { it.appId == 2 }.archived)
+    }
 }

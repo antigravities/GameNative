@@ -95,6 +95,9 @@ private sealed interface Overlay {
 
     /** Moving the game's files between internal storage and the SD card; [progress] is 0..1. */
     data class Moving(val entry: MinimalEntry, val toSdCard: Boolean, val progress: Float = 0f) : Overlay
+
+    /** An archived game was opened while offline: its saves can't be fetched right now. */
+    data class OfflineArchived(val entry: MinimalEntry) : Overlay
 }
 
 private fun steamAppId(gameId: Int) = "${GameSource.STEAM.name}_$gameId"
@@ -207,6 +210,40 @@ fun MinimalLibraryScreen(
                 overlay = null
                 viewModel.refreshState()
             }
+        }
+    }
+
+    /**
+     * Rebuilds an archived game's container, then launches it. The launch's cloud sync then
+     * downloads the saves (it was told to forget the old sync state when the game was archived).
+     */
+    fun restoreAndPlay(entry: MinimalEntry) {
+        overlay = Overlay.Busy("Rebuilding the container for ${entry.name}…")
+        scope.launch {
+            val ok = try {
+                MinimalArchive.restore(context, entry.appId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.w(e, "Minimal: restoring ${entry.appId} failed")
+                false
+            }
+            overlay = null
+            viewModel.refreshState()
+            if (ok) {
+                onClickPlay(steamAppId(entry.appId), false)
+            } else {
+                SnackbarManager.show("Couldn't rebuild the container for ${entry.name}")
+            }
+        }
+    }
+
+    /** Archived games need Steam to get their saves back, so offline asks first. */
+    fun playArchived(entry: MinimalEntry) {
+        if (MinUiSteamConnection.isOffline || !SteamService.isConnected) {
+            overlay = Overlay.OfflineArchived(entry)
+        } else {
+            restoreAndPlay(entry)
         }
     }
 
@@ -331,7 +368,7 @@ fun MinimalLibraryScreen(
     val onA: () -> Unit = {
         selectedEntry?.let { e ->
             when (primaryAction(e)) {
-                PrimaryAction.Launch -> onClickPlay(steamAppId(e.appId), false)
+                PrimaryAction.Launch -> if (e.archived) playArchived(e) else onClickPlay(steamAppId(e.appId), false)
                 // install/resume are debounced in the ViewModel (ignored while starting/running).
                 PrimaryAction.Install -> viewModel.install(e.appId)
                 PrimaryAction.Pause -> viewModel.pause(e.appId)
@@ -419,6 +456,7 @@ fun MinimalLibraryScreen(
                         e.downloadPercent != null -> "${e.downloadPercent}%"
                         e.paused -> "PAUSED"
                         e.orphan -> "REMOVED"
+                        e.archived -> "ARCHIVED"
                         else -> null
                     }
                 },
@@ -608,6 +646,7 @@ fun MinimalLibraryScreen(
             }
             is Overlay.Busy -> MinUiBusy(o.message)
             Overlay.Storage -> MinimalStorageScreen(
+                loadPlayHistory = viewModel::playHistory,
                 onClose = {
                     overlay = null
                     // Moves and uninstalls there change install state and locations here.
@@ -615,6 +654,16 @@ fun MinimalLibraryScreen(
                 },
             )
             is Overlay.Moving -> MinUiBusy(MinimalGameActions.movingMessage(o.entry.name, o.toSdCard), progress = o.progress)
+            // A (the primary) goes back; playing anyway is the deliberate Y.
+            is Overlay.OfflineArchived -> MinUiPrompt(
+                title = o.entry.name,
+                message = "${o.entry.name} is archived.\n\n" +
+                    "Connect to the internet to rebuild its container and download your saves from Steam Cloud.",
+                note = "Y plays anyway with a fresh save. Next time you're online, Steam Cloud will ask which save to keep.",
+                primary = MinUiHint("A", "BACK") { overlay = null },
+                onBack = { overlay = null },
+                secondary = MinUiHint("Y", "PLAY WITHOUT SAVES") { restoreAndPlay(o.entry) },
+            )
             is Overlay.KnownConfig -> {
                 // installMissingComponentsForConfig publishes progress here (observable state).
                 val install = BaseAppScreen.getKnownConfigInstallState(o.entry.appId)
