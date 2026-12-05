@@ -51,4 +51,28 @@ class MinUiListStateTest {
         assertEquals(2, s(8, 10).resized(3).selected)
         assertEquals(0, s(8, 10).resized(0).selected)
     }
+
+    // Rows 0 and 4 are section headings.
+    private val headings = setOf(0, 4)
+    private val skip: (Int) -> Boolean = { it in headings }
+
+    @Test fun moveStepsOverHeadings() {
+        assertEquals(5, s(3, 8).moveBy(1, skip).selected)
+        assertEquals(3, s(5, 8).moveBy(-1, skip).selected)
+    }
+
+    @Test fun moveWrapsPastHeadingAtTop() {
+        assertEquals(7, s(1, 8).moveBy(-1, skip).selected)
+        assertEquals(1, s(7, 8).moveBy(1, skip).selected)
+    }
+
+    @Test fun pageLandsNextToHeading() {
+        // Paging onto heading 4 goes on in the paging direction.
+        assertEquals(5, s(1, 8, page = 3).pageBy(1, skip).selected)
+        assertEquals(3, s(7, 8, page = 3).pageBy(-1, skip).selected)
+    }
+
+    @Test fun startsOnFirstSelectable() = assertEquals(1, s(0, 8).nearestSelectable(skip = skip)?.selected)
+
+    @Test fun allHeadingsHasNoSelection() = assertEquals(null, s(0, 2).nearestSelectable { true })
 }

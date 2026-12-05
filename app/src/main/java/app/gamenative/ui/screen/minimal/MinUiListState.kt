@@ -31,6 +31,33 @@ data class MinUiListState(
         return copy(selected = (selected + delta * pageSize).coerceIn(0, size - 1))
     }
 
+    /** [moveBy] that steps over rows [skip] says can't be selected (section headings). */
+    fun moveBy(delta: Int, skip: (Int) -> Boolean): MinUiListState {
+        if (isEmpty) return this
+        var next = this
+        repeat(size) {
+            next = next.moveBy(delta)
+            if (!skip(next.selected)) return next
+        }
+        return this
+    }
+
+    /** [pageBy] that lands on the nearest row [skip] allows, looking in the paging direction first. */
+    fun pageBy(delta: Int, skip: (Int) -> Boolean): MinUiListState =
+        pageBy(delta).nearestSelectable(if (delta < 0) -1 else 1, skip) ?: this
+
+    /** This state, or the closest selectable row to it ([preferred] direction wins ties); null if none. */
+    fun nearestSelectable(preferred: Int = 1, skip: (Int) -> Boolean): MinUiListState? {
+        if (isEmpty) return null
+        if (!skip(selected)) return this
+        for (step in 1 until size) {
+            for (i in intArrayOf(selected + step * preferred, selected - step * preferred)) {
+                if (i in 0 until size && !skip(i)) return copy(selected = i)
+            }
+        }
+        return null
+    }
+
     /** Adapt to a new item count / page size, keeping the selection in range. */
     fun resized(newSize: Int, newPageSize: Int = pageSize): MinUiListState =
         MinUiListState(

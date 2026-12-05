@@ -174,9 +174,13 @@ fun MinUiPrompt(
     }
 }
 
+/** A menu row: a section heading, or the item at [item] in the menu's list. */
+private data class MinUiMenuRow(val heading: String?, val item: Int)
+
 /**
  * A short MinUI menu: up/down + A (or tap) picks an item, B (or back) closes. [detail] is dim
- * text after an item's label (by index), e.g. a count.
+ * text after an item's label (by index), e.g. a count. [headings] puts a dim section heading
+ * before the item at each index; the cursor skips headings.
  */
 @Composable
 fun MinUiMenu(
@@ -184,12 +188,24 @@ fun MinUiMenu(
     items: List<Pair<String, () -> Unit>>,
     onDismiss: () -> Unit,
     detail: (Int) -> String? = { null },
+    headings: Map<Int, String> = emptyMap(),
 ) {
     val m = rememberMinUiMetrics()
+    val rows = remember(items.size, headings) {
+        buildList {
+            items.indices.forEach { i ->
+                headings[i]?.let { add(MinUiMenuRow(it, i)) }
+                add(MinUiMenuRow(null, i))
+            }
+        }
+    }
+    val skip: (Int) -> Boolean = { rows.getOrNull(it)?.heading != null }
     var pageSize by remember { mutableStateOf(6) }
-    var state by remember(items.size) { mutableStateOf(MinUiListState(size = items.size, pageSize = pageSize)) }
-    LaunchedEffect(pageSize) { state = state.resized(items.size, pageSize) }
-    val pick: (Int) -> Unit = { index -> items.getOrNull(index)?.second?.invoke() }
+    var state by remember(rows) {
+        mutableStateOf(MinUiListState(size = rows.size, pageSize = pageSize).let { it.nearestSelectable(skip = skip) ?: it })
+    }
+    LaunchedEffect(pageSize) { state = state.resized(rows.size, pageSize).let { it.nearestSelectable(skip = skip) ?: it } }
+    val pick: (Int) -> Unit = { row -> rows.getOrNull(row)?.takeIf { it.heading == null }?.let { items[it.item].second() } }
 
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
@@ -198,10 +214,10 @@ fun MinUiMenu(
         modifier = Modifier
             .focusRequester(focus)
             .minUiKeys(
-                onUp = { state = state.moveBy(-1) },
-                onDown = { state = state.moveBy(1) },
-                onPageUp = { state = state.pageBy(-1) },
-                onPageDown = { state = state.pageBy(1) },
+                onUp = { state = state.moveBy(-1, skip) },
+                onDown = { state = state.moveBy(1, skip) },
+                onPageUp = { state = state.pageBy(-1, skip) },
+                onPageDown = { state = state.pageBy(1, skip) },
                 onA = { pick(state.selected) },
                 onB = onDismiss,
                 onStart = onDismiss,
@@ -211,11 +227,12 @@ fun MinUiMenu(
         Column(modifier = Modifier.fillMaxSize()) {
             MinUiTopBar(title = title)
             MinUiList(
-                items = items.indices.toList(),
+                items = rows,
                 state = state,
-                label = { items[it].first },
-                trailing = detail,
-                onSelectedChange = { state = state.copy(selected = it) },
+                label = { items[it.item].first },
+                trailing = { if (it.heading == null) detail(it.item) else null },
+                heading = { it.heading },
+                onSelectedChange = { if (!skip(it)) state = state.copy(selected = it) },
                 onActivate = pick,
                 onPageSize = { pageSize = it },
                 modifier = Modifier.weight(1f).fillMaxWidth(),
