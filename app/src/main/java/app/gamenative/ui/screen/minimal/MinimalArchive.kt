@@ -1,6 +1,7 @@
 package app.gamenative.ui.screen.minimal
 
 import android.content.Context
+import android.text.format.Formatter
 import app.gamenative.data.GameSource
 import app.gamenative.enums.PathType
 import app.gamenative.enums.SyncResult
@@ -88,7 +89,32 @@ object MinimalArchive {
     /** Present from archiving until the prefix has been rebuilt. */
     private const val MARKER = ".archived"
 
+    /** Small print under every archive confirm. */
+    const val CONFIRM_NOTE = "Each game syncs with Steam Cloud first and is skipped if that fails. Settings are kept."
+
+    /**
+     * "Archive 4 containers not played in 30 days?" (or "the container for X" when [window] is
+     * null and there's one target), with the space it frees and the internet warning.
+     */
+    fun confirmMessage(context: Context, targets: List<ArchiveCandidate>, window: ArchiveWindow?): String {
+        val size = Formatter.formatShortFileSize(context, targets.sumOf { it.containerBytes })
+        val single = targets.singleOrNull()
+        val question = when {
+            window == null && single != null -> "Archive the container for ${single.name}?"
+            window == ArchiveWindow.All -> "Archive all ${targets.size} cloud game containers?"
+            else -> "Archive ${targets.size} containers ${window?.label?.replaceFirstChar { it.lowercase() }}?"
+        }
+        val games = single?.name ?: "these games"
+        return "$question\nFrees about $size.\n\n" +
+            "You'll need internet the next time you play $games, to rebuild the container and download your saves."
+    }
+
     private fun containerId(gameId: Int) = "${GameSource.STEAM.name}_$gameId"
+
+    /** Size of [gameId]'s Wine prefix, i.e. about what archiving it frees. */
+    suspend fun prefixBytes(context: Context, gameId: Int): Long = withContext(Dispatchers.IO) {
+        runCatching { StorageUtils.getFolderSize(File(containerDir(context, gameId), WINE_DIR).absolutePath) }.getOrDefault(0L)
+    }
 
     private fun containerDir(context: Context, gameId: Int): File =
         File(File(ImageFs.find(context).rootDir, "home"), "${ImageFs.USER}-${containerId(gameId)}")
