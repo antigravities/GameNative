@@ -523,7 +523,7 @@ fun MinimalLibraryScreen(
                 // The selected game's actions first under its name, then everything that isn't
                 // about one game under GENERAL, so it's clear which is which.
                 val headings = mutableMapOf<Int, String>()
-                val items = buildList {
+                val items = buildList<Pair<String, () -> Unit>> {
                     // First (so preselected) while offline: START, A reconnects.
                     if (MinUiSteamConnection.isOffline && !MinUiSteamConnection.isConnecting) {
                         add("Reconnect to Steam" to {
