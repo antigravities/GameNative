@@ -120,42 +120,70 @@ internal fun MinUiScrim(modifier: Modifier = Modifier, content: @Composable () -
     ) { content() }
 }
 
-/** A yes/no question: A confirms, B (or back) cancels; both pills are tappable. */
+/** A yes/no question: A confirms, B (or back) cancels; both pills are tappable. [note] is dim small print. */
 @Composable
 fun MinUiConfirm(
     message: String,
     confirmLabel: String,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
+    note: String? = null,
+    title: String? = null,
+) = MinUiPrompt(
+    message = message,
+    note = note,
+    title = title,
+    primary = MinUiHint("A", confirmLabel, onConfirm),
+    onBack = onDismiss,
+    left = listOf(MinUiHint("B", "CANCEL", onDismiss)),
+)
+
+/**
+ * A message with A as the [primary] action, B / back as [onBack], and optionally a secondary
+ * action on Y ([secondary]). [left] are the left-hand hint pills (the Y pill goes there too).
+ */
+@Composable
+fun MinUiPrompt(
+    message: String,
+    primary: MinUiHint,
+    onBack: () -> Unit,
+    left: List<MinUiHint> = emptyList(),
+    secondary: MinUiHint? = null,
+    note: String? = null,
+    title: String? = null,
 ) {
     val m = rememberMinUiMetrics()
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
-    BackHandler(onBack = onDismiss)
+    BackHandler(onBack = onBack)
     MinUiScrim(
         modifier = Modifier
             .focusRequester(focus)
-            .minUiKeys(onA = onConfirm, onB = onDismiss)
+            .minUiKeys(onA = { primary.onClick?.invoke() }, onB = onBack, onY = secondary?.onClick ?: {})
             .focusable(),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            MinUiTopBar()
-            MinUiMessage(message, Modifier.weight(1f).fillMaxWidth())
+            MinUiTopBar(title = title)
+            MinUiMessage(message, Modifier.weight(1f).fillMaxWidth(), note = note)
             MinUiHintBar(
-                left = listOf(MinUiHint("B", "CANCEL", onDismiss)),
-                right = listOf(MinUiHint("A", confirmLabel, onConfirm)),
+                left = left + listOfNotNull(secondary),
+                right = listOf(primary),
                 modifier = Modifier.height(m.rowHeight),
             )
         }
     }
 }
 
-/** A short MinUI menu: up/down + A (or tap) picks an item, B (or back) closes. */
+/**
+ * A short MinUI menu: up/down + A (or tap) picks an item, B (or back) closes. [detail] is dim
+ * text after an item's label (by index), e.g. a count.
+ */
 @Composable
 fun MinUiMenu(
     title: String,
     items: List<Pair<String, () -> Unit>>,
     onDismiss: () -> Unit,
+    detail: (Int) -> String? = { null },
 ) {
     val m = rememberMinUiMetrics()
     var pageSize by remember { mutableStateOf(6) }
@@ -183,9 +211,10 @@ fun MinUiMenu(
         Column(modifier = Modifier.fillMaxSize()) {
             MinUiTopBar(title = title)
             MinUiList(
-                items = items,
+                items = items.indices.toList(),
                 state = state,
-                label = { it.first },
+                label = { items[it].first },
+                trailing = detail,
                 onSelectedChange = { state = state.copy(selected = it) },
                 onActivate = pick,
                 onPageSize = { pageSize = it },
@@ -230,19 +259,31 @@ fun launchMinUiBusy(
 /**
  * Blocking "working…" screen: swallows every key, tap and back press until removed.
  * @param progress null = message only; 0..1 = progress bar + percentage; < 0 = sweeping bar.
+ * @param cancel optional B pill (B and back run it); the work itself decides when to stop.
  */
 @Composable
-fun MinUiBusy(message: String, progress: Float? = null) {
+fun MinUiBusy(message: String, progress: Float? = null, cancel: MinUiHint? = null) {
+    val m = rememberMinUiMetrics()
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
-    BackHandler {}
+    val onB: () -> Unit = { cancel?.onClick?.invoke() }
+    BackHandler(onBack = onB)
     MinUiScrim(
         modifier = Modifier
             .focusRequester(focus)
-            .minUiKeys(onUp = {}, onDown = {}, onPageUp = {}, onPageDown = {}, onA = {}, onB = {}, onY = {}, onStart = {})
+            .minUiKeys(onUp = {}, onDown = {}, onPageUp = {}, onPageDown = {}, onA = {}, onB = onB, onY = {}, onStart = {})
             .focusable(),
     ) {
-        MinUiBusyContent(message, progress)
+        Box(Modifier.fillMaxSize()) {
+            MinUiBusyContent(message, progress)
+            if (cancel != null) {
+                MinUiHintBar(
+                    left = emptyList(),
+                    right = listOf(cancel),
+                    modifier = Modifier.align(Alignment.BottomCenter).height(m.rowHeight),
+                )
+            }
+        }
     }
 }
 

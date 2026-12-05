@@ -5,6 +5,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -185,18 +186,31 @@ private fun RowScope.MinUiRowLabel(
     }
 }
 
-/** Centered single message in MinUI style (loading / empty states). */
+/** Centered single message in MinUI style (loading / empty states), with an optional dim [note] below. */
 @Composable
-fun MinUiMessage(text: String, modifier: Modifier = Modifier) {
+fun MinUiMessage(text: String, modifier: Modifier = Modifier, note: String? = null) {
     val m = rememberMinUiMetrics()
     Box(modifier = modifier.padding(horizontal = m.gutter), contentAlignment = Alignment.Center) {
-        Text(
-            text = text,
-            color = MinUiColors.Text,
-            fontFamily = MinUiFont,
-            fontSize = m.smallText,
-            lineHeight = m.smallText * 1.3f,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-        )
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = text,
+                color = MinUiColors.Text,
+                fontFamily = MinUiFont,
+                fontSize = m.smallText,
+                lineHeight = m.smallText * 1.3f,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+            if (note != null) {
+                Text(
+                    text = note,
+                    color = MinUiColors.Dim,
+                    fontFamily = MinUiFont,
+                    fontSize = m.smallText,
+                    lineHeight = m.smallText * 1.3f,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    modifier = Modifier.padding(top = m.gutter * 0.6f),
+                )
+            }
+        }
     }
 }
