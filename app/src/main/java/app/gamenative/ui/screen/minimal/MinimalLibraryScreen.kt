@@ -104,6 +104,9 @@ private sealed interface Overlay {
 
     /** An archived game was opened while offline: its saves can't be fetched right now. */
     data class OfflineArchived(val entry: MinimalEntry) : Overlay
+
+    /** A message to acknowledge with A; [rebuild] (on Y) rebuilds the container and reapplies settings. */
+    data class Notice(val title: String, val message: String, val rebuild: (() -> Unit)? = null) : Overlay
 }
 
 private fun steamAppId(gameId: Int) = "${GameSource.STEAM.name}_$gameId"
@@ -268,6 +271,58 @@ fun MinimalLibraryScreen(
                     }
                 }
             }
+        }
+    }
+
+    /** Unarchives [entry]'s container (saves still download on the next launch), then saves [config] again. */
+    fun rebuildAndApply(entry: MinimalEntry, config: ContainerData) {
+        overlay = Overlay.Busy("Rebuilding the container for ${entry.name}…")
+        scope.launch {
+            val ok = try {
+                MinimalArchive.restore(context, entry.appId) &&
+                    withContext(Dispatchers.IO) { SteamGameOps.saveContainerConfig(context, entry.appId, config) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.w(e, "Minimal: rebuilding ${entry.appId} to apply its config failed")
+                false
+            }
+            viewModel.refreshState()
+            overlay = if (ok) null else Overlay.Notice(entry.name, "Couldn't rebuild the container for ${entry.name}.")
+        }
+    }
+
+    /**
+     * Saves [config] (opened as [initial]). If the Wine settings couldn't be written (an archived
+     * container without its kept registry hive), says which of the user's changes didn't save and,
+     * online, offers to rebuild the container and apply them. Offline it doesn't offer that, so
+     * the archived game keeps its offline warning before the saves are downloaded.
+     */
+    fun saveConfig(entry: MinimalEntry, initial: ContainerData, config: ContainerData) {
+        scope.launch {
+            val registrySaved = try {
+                withContext(Dispatchers.IO) { SteamGameOps.saveContainerConfig(context, entry.appId, config) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.e(e, "Minimal: saving config for ${entry.appId} failed")
+                overlay = Overlay.Notice(entry.name, "Settings weren't saved.\n\n${e.message ?: e.javaClass.simpleName}")
+                return@launch
+            }
+            val unsaved = ContainerUtils.registrySettingLabels(initial, config)
+            if (registrySaved || unsaved.isEmpty()) {
+                overlay = null
+                return@launch
+            }
+            val online = !MinUiSteamConnection.isOffline && SteamService.isConnected
+            val names = unsaved.joinToString { context.getString(it) }
+            overlay = Overlay.Notice(
+                title = entry.name,
+                message = "Settings saved, except: $names.\n\n" +
+                    "This archived container is missing its Wine settings file. " +
+                    if (online) "Rebuild it to apply them." else "Connect to the internet to rebuild it.",
+                rebuild = if (online) ({ rebuildAndApply(entry, config) }) else null,
+            )
         }
     }
 
@@ -731,12 +786,14 @@ fun MinimalLibraryScreen(
                 title = o.entry.name,
                 initialConfig = o.data,
                 onDismissRequest = { overlay = null },
-                onSave = { config ->
-                    scope.launch {
-                        withContext(Dispatchers.IO) { SteamGameOps.saveContainerConfig(context, o.entry.appId, config) }
-                        overlay = null
-                    }
-                },
+                onSave = { config -> saveConfig(o.entry, o.data, config) },
+            )
+            is Overlay.Notice -> MinUiPrompt(
+                title = o.title,
+                message = o.message,
+                primary = MinUiHint("A", "OK") { overlay = null },
+                onBack = { overlay = null },
+                secondary = o.rebuild?.let { MinUiHint("Y", "REBUILD & APPLY", it) },
             )
         }
 

@@ -6,6 +6,7 @@ import android.os.Build
 import app.gamenative.BuildConfig
 import app.gamenative.MainActivity
 import app.gamenative.PrefManager
+import app.gamenative.R
 import app.gamenative.data.GameSource
 import app.gamenative.display.GamescopeSettings
 import app.gamenative.neuralscale.NeuralscaleSettings
@@ -18,6 +19,7 @@ import app.gamenative.service.DownloadService
 import app.gamenative.service.SteamService
 import app.gamenative.service.amazon.AmazonService
 import app.gamenative.ui.util.SnackbarManager
+import app.gamenative.ui.screen.minimal.MinimalArchive
 import app.gamenative.service.epic.EpicService
 import app.gamenative.service.gog.GOGService
 import com.winlator.container.Container
@@ -337,7 +339,7 @@ object ContainerUtils {
         val videoMemorySize: String
         val mouseWarpOverride: String
 
-        val userRegFile = File(container.rootDir, ".wine/user.reg")
+        val userRegFile = userRegistryHive(container) ?: File(container.rootDir, ".wine/user.reg")
         WineRegistryEditor(userRegFile).use { registryEditor ->
             renderer =
                 registryEditor.getStringValue("Software\\Wine\\Direct3D", "renderer", PrefManager.renderer)
@@ -501,9 +503,37 @@ object ContainerUtils {
         )
     }
 
-    fun applyToContainer(context: Context, appId: String, containerData: ContainerData) {
+    /** Returns false when the Wine registry settings couldn't be written (see [registrySettingLabels]). */
+    fun applyToContainer(context: Context, appId: String, containerData: ContainerData): Boolean {
         val container = getContainer(context, appId)
-        applyToContainer(context, container, containerData)
+        return applyToContainer(context, container, containerData)
+    }
+
+    /**
+     * The HKCU hive holding the Direct3D/DirectInput settings. An archived container's kept hive
+     * wins: it exists only while archived and is what restore puts back, even if a partial .wine
+     * reappeared meanwhile. Else the prefix's. Null when there's no prefix to write into; a kept
+     * hive is never created, since restore would copy that partial hive over the full default one.
+     */
+    private fun userRegistryHive(container: Container): File? {
+        val kept = File(container.rootDir, MinimalArchive.KEPT_HIVE)
+        if (kept.isFile) return kept
+        val live = File(container.rootDir, ".wine/user.reg")
+        return live.takeIf { it.parentFile?.isDirectory == true }
+    }
+
+    /**
+     * Labels (string resources, as on the config dialog's Wine tab) of the registry-stored
+     * settings that differ between [old] and [new], i.e. what a save returning false dropped.
+     */
+    fun registrySettingLabels(old: ContainerData, new: ContainerData): List<Int> = buildList {
+        if (old.renderer != new.renderer) add(R.string.renderer)
+        if (old.videoPciDeviceID != new.videoPciDeviceID) add(R.string.gpu_name)
+        if (old.offScreenRenderingMode != new.offScreenRenderingMode) add(R.string.offscreen_rendering_mode)
+        if (old.videoMemorySize != new.videoMemorySize) add(R.string.video_memory_size)
+        if (old.csmt != new.csmt) add(R.string.enable_csmt)
+        if (old.strictShaderMath != new.strictShaderMath) add(R.string.enable_strict_shader_math)
+        if (old.mouseWarpOverride != new.mouseWarpOverride) add(R.string.mouse_warp_override)
     }
 
     // single save choke point: html5 runs Html5OptInService.optIn BEFORE applyToContainer, or games with no
@@ -772,11 +802,14 @@ object ContainerUtils {
         return updatedData
     }
 
-    fun applyToContainer(context: Context, container: Container, containerData: ContainerData) {
+    fun applyToContainer(context: Context, container: Container, containerData: ContainerData): Boolean =
         applyToContainer(context, container, containerData, saveToDisk = true)
-    }
 
-    fun applyToContainer(context: Context, container: Container, containerData: ContainerData, saveToDisk: Boolean) {
+    /**
+     * Returns false when the Wine registry settings weren't written because the container has no
+     * hive to write into (no prefix and no archived hive); every other setting is still applied.
+     */
+    fun applyToContainer(context: Context, container: Container, containerData: ContainerData, saveToDisk: Boolean): Boolean {
         Timber.d("Applying containerData to container. execArgs: '${containerData.execArgs}', saveToDisk: $saveToDisk")
 
         // html5-born containers skip prefix extraction, so a flip to wine must extract it NOW (the registry
@@ -823,8 +856,12 @@ object ContainerUtils {
         val previousLaunchBionicSteam: Boolean = container.isLaunchBionicSteamSetting
         val previousLaunchRealSteam: Boolean = container.isLaunchRealSteamSetting
         val previousAnticheat: Boolean = container.isAnticheatEnabled
-        val userRegFile = File(container.rootDir, ".wine/user.reg")
-        WineRegistryEditor(userRegFile).use { registryEditor ->
+        val userRegFile = userRegistryHive(container)
+        // An html5 container that stays html5 has no Wine, so nothing is lost without a hive.
+        val registrySaved = userRegFile != null || (container.runtime == Container.RUNTIME_WEBVIEW && newVariantIsHtml5)
+        if (userRegFile == null) {
+            Timber.tag("ContainerUtils").w("No registry hive for %s; Wine registry settings not written", container.id)
+        } else WineRegistryEditor(userRegFile).use { registryEditor ->
             registryEditor.setStringValue("Software\\Wine\\Direct3D", "renderer", containerData.renderer)
             registryEditor.setDwordValue("Software\\Wine\\Direct3D", "csmt", if (containerData.csmt) 3 else 0)
             registryEditor.setDwordValue("Software\\Wine\\Direct3D", "VideoPciDeviceID", containerData.videoPciDeviceID)
@@ -983,6 +1020,7 @@ object ContainerUtils {
             container.saveData()
         }
         Timber.d("Set container.execArgs to '${containerData.execArgs}'")
+        return registrySaved
     }
 
     fun mapLanguageToLocale(language: String): String {

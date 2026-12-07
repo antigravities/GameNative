@@ -80,8 +80,8 @@ object MinimalArchive {
     private const val CONFIG_FILE = ".container"
     private const val USER_HIVE = "user.reg"
 
-    /** The hive kept next to the config while the prefix is gone. */
-    private const val KEPT_HIVE = "user.reg.archived"
+    /** The hive kept next to the config while the prefix is gone (config edits go here meanwhile). */
+    const val KEPT_HIVE = "user.reg.archived"
 
     /** Prefix renamed out of the way first, so a delete that dies halfway leaves no half prefix. */
     private const val DELETING_DIR = ".wine.archiving"
