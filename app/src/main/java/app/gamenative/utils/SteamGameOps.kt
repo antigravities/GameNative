@@ -69,17 +69,21 @@ object SteamGameOps {
         }
     }
 
-    /** Saves container settings; a game-language change re-downloads the language depots. */
-    fun saveContainerConfig(context: Context, gameId: Int, config: ContainerData) {
+    /**
+     * Saves container settings; a game-language change re-downloads the language depots.
+     * Returns false when the Wine registry settings couldn't be written (the rest still saved).
+     */
+    fun saveContainerConfig(context: Context, gameId: Int, config: ContainerData): Boolean {
         val appId = containerId(gameId)
         val container = ContainerUtils.getContainer(context, appId)
-        ContainerUtils.applyToContainer(context, appId, config)
+        val registrySaved = ContainerUtils.applyToContainer(context, appId, config)
 
         if (container.language != config.language) {
             CoroutineScope(Dispatchers.IO).launch {
                 SteamService.downloadApp(gameId, SteamDownloadMode.UPDATE)
             }
         }
+        return registrySaved
     }
 
     /**
