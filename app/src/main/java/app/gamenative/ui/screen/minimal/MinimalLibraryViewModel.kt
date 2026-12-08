@@ -87,9 +87,22 @@ class MinimalLibraryViewModel @Inject constructor(
         DownloadState(progress, paused, starting.keys)
     }
 
-    private data class DiskState(val storage: Map<Int, GameStorage>, val archived: Set<Int>, val cloud: Set<Int>)
+    private data class DiskState(
+        val storage: Map<Int, GameStorage>,
+        val archived: Set<Int>,
+        val cloud: Set<Int>,
+        val hidden: Set<Int>,
+        val revealed: Boolean,
+    )
 
-    private val diskState = combine(storage, archivedIds, cloudIds) { where, archived, cloud -> DiskState(where, archived, cloud) }
+    // Hidden games ride along here too, so the outer combine stays at 5 flows.
+    private val diskState = combine(
+        storage,
+        archivedIds,
+        cloudIds,
+        MinimalHiddenGames.hiddenIds,
+        MinimalHiddenGames.revealed,
+    ) { where, archived, cloud, hidden, revealed -> DiskState(where, archived, cloud, hidden, revealed) }
 
     val state: StateFlow<MinimalLibraryContent> = combine(
         rows,
@@ -98,7 +111,11 @@ class MinimalLibraryViewModel @Inject constructor(
         downloadState,
         diskState,
     ) { r, collection, installed, dl, disk ->
-        buildMinimalLibrary(r, collection, installed, dl.progress, dl.paused, dl.starting, disk.storage, disk.archived, disk.cloud)
+        buildMinimalLibrary(
+            r, collection, installed, dl.progress, dl.paused, dl.starting, disk.storage, disk.archived, disk.cloud,
+            hidden = disk.hidden,
+            revealed = disk.revealed,
+        )
     }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), MinimalLibraryContent.Empty)
