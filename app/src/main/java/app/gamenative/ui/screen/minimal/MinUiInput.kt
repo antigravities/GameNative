@@ -18,6 +18,7 @@ fun Modifier.minUiKeys(
     onY: (() -> Unit)? = null,
     onStart: (() -> Unit)? = null,
     onX: (() -> Unit)? = null,
+    onSelect: (() -> Unit)? = null,
 ): Modifier = onPreviewKeyEvent { event ->
     val native = event.nativeKeyEvent
     val handler = when (native.keyCode) {
@@ -30,6 +31,7 @@ fun Modifier.minUiKeys(
         KeyEvent.KEYCODE_BUTTON_X -> onX
         KeyEvent.KEYCODE_BUTTON_Y -> onY
         KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_MENU -> onStart
+        KeyEvent.KEYCODE_BUTTON_SELECT -> onSelect
         else -> null
     } ?: return@onPreviewKeyEvent false
     // Swallow the matching key-up too so it doesn't leak to other handlers.
