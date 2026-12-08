@@ -30,6 +30,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -107,7 +108,20 @@ private sealed interface Overlay {
 
     /** A message to acknowledge with A; [rebuild] (on Y) rebuilds the container and reapplies settings. */
     data class Notice(val title: String, val message: String, val rebuild: (() -> Unit)? = null) : Overlay
+
+    /** "Please enter the unhide code" (SELECT twice). */
+    data object UnhideCode : Overlay
+
+    /** First game ever hidden: explain how to get it back; Y confirms. */
+    data class HideIntro(val entry: MinimalEntry) : Overlay
 }
+
+/** Overlays that are mid-operation; everything else closes when hidden games are hidden again. */
+private fun Overlay.isWorking(): Boolean =
+    this is Overlay.Busy || this is Overlay.Moving || this is Overlay.KnownConfig || this is Overlay.ImportConfig
+
+/** Second SELECT within this long of the first opens the unhide code. */
+private const val DOUBLE_SELECT_MS = 700L
 
 private fun steamAppId(gameId: Int) = "${GameSource.STEAM.name}_$gameId"
 
@@ -176,6 +190,18 @@ fun MinimalLibraryScreen(
     var overlay by remember { mutableStateOf<Overlay?>(null) }
     // A move can take a while on a slow card; don't let the screen sleep in the middle of it.
     KeepScreenOnWhile(overlay is Overlay.Moving)
+
+    // Hidden games hidden again (screen off / background): close whatever was open about one.
+    // Collected directly so it runs before the list drops the game (that update is async).
+    val currentSelected by rememberUpdatedState(selectedEntry)
+    LaunchedEffect(Unit) {
+        MinimalHiddenGames.revealed.collect { revealed ->
+            val o = overlay ?: return@collect
+            if (revealed || o.isWorking() || o == Overlay.Storage) return@collect
+            val aboutHidden = currentSelected?.hidden == true || (o as? Overlay.Config)?.entry?.hidden == true
+            if (aboutHidden) overlay = null
+        }
+    }
 
     // --- Actions ---------------------------------------------------------------------------
 
@@ -395,6 +421,7 @@ fun MinimalLibraryScreen(
     val exportConfigLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json"),
     ) { uri ->
+        MinimalHiddenGames.pickerClosed()
         val appId = exportConfigAppId
         exportConfigAppId = null
         if (uri != null && appId != null) {
@@ -406,6 +433,8 @@ fun MinimalLibraryScreen(
     fun exportConfig(entry: MinimalEntry) {
         overlay = null
         exportConfigAppId = steamAppId(entry.appId)
+        // The picker backgrounds us; don't hide hidden games again for that.
+        MinimalHiddenGames.pickerOpened()
         exportConfigLauncher.launch("${entry.name.ifBlank { "game" }}_config.json")
     }
 
@@ -414,6 +443,7 @@ fun MinimalLibraryScreen(
     val importConfigLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { uri ->
+        MinimalHiddenGames.pickerClosed()
         val entry = importConfigEntry
         importConfigEntry = null
         if (uri == null || entry == null) return@rememberLauncherForActivityResult
@@ -450,6 +480,7 @@ fun MinimalLibraryScreen(
     fun importConfig(entry: MinimalEntry) {
         overlay = null
         importConfigEntry = entry
+        MinimalHiddenGames.pickerOpened()
         importConfigLauncher.launch(arrayOf("application/json", "text/json", "text/plain"))
     }
 
@@ -469,6 +500,40 @@ fun MinimalLibraryScreen(
     }
     val onY: () -> Unit = { selectedEntry?.let(::openConfig) }
     val onStart: () -> Unit = { overlay = Overlay.Menu }
+
+    fun hideNow(entry: MinimalEntry) {
+        overlay = null
+        MinimalHiddenGames.hide(entry.appId)
+        SnackbarManager.show("Hid ${entry.name}")
+    }
+
+    /** The very first hide explains how to get hidden games back before hiding anything. */
+    fun hide(entry: MinimalEntry) {
+        if (MinimalHiddenGames.hiddenIds.value.isEmpty()) overlay = Overlay.HideIntro(entry) else hideNow(entry)
+    }
+
+    fun unhide(entry: MinimalEntry) {
+        overlay = null
+        MinimalHiddenGames.unhide(entry.appId)
+        SnackbarManager.show("${entry.name} is no longer hidden")
+    }
+
+    // SELECT twice: enter the unhide code, or (already shown) hide hidden games again.
+    var lastSelectAt by remember { mutableStateOf(0L) }
+    val onSelect: () -> Unit = {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastSelectAt <= DOUBLE_SELECT_MS) {
+            lastSelectAt = 0L
+            if (MinimalHiddenGames.revealed.value) {
+                MinimalHiddenGames.relock()
+                SnackbarManager.show("Hidden games hidden")
+            } else {
+                overlay = Overlay.UnhideCode
+            }
+        } else {
+            lastSelectAt = now
+        }
+    }
 
     // A known-config run that hit unavailable components asks "apply anyway?" (shared state
     // with the game page, which shows its own dialog for the same request).
@@ -507,6 +572,7 @@ fun MinimalLibraryScreen(
                     onB = exitOrStay,
                     onY = onY,
                     onStart = onStart,
+                    onSelect = onSelect,
                 )
                 .focusable(),
             topBar = {
@@ -545,6 +611,7 @@ fun MinimalLibraryScreen(
                         e.paused -> "PAUSED"
                         e.orphan -> "REMOVED"
                         e.archived -> "ARCHIVED"
+                        e.hidden -> "HIDDEN"
                         else -> null
                     }
                 },
@@ -632,6 +699,7 @@ fun MinimalLibraryScreen(
                         if (e.installed && idle && e.cloudSaves && !e.archived) add("Archive container" to { confirmArchive(e) })
                         if (e.downloadPercent != null || e.paused || e.starting) add("Cancel download" to { confirmCancelDownload(e) })
                         if (e.installed) add("Uninstall" to { confirmUninstall(e) })
+                        if (e.hidden) add("Unhide game" to { unhide(e) }) else add("Hide game" to { hide(e) })
                         if (size > start) headings[start] = e.name.uppercase()
                     }
                     headings[size] = "GENERAL"
@@ -794,6 +862,19 @@ fun MinimalLibraryScreen(
                 primary = MinUiHint("A", "OK") { overlay = null },
                 onBack = { overlay = null },
                 secondary = o.rebuild?.let { MinUiHint("Y", "REBUILD & APPLY", it) },
+            )
+            Overlay.UnhideCode -> MinUiUnhideCode(
+                onUnlock = {
+                    overlay = null
+                    MinimalHiddenGames.reveal()
+                    SnackbarManager.show("Hidden games shown")
+                },
+                onDismiss = { overlay = null },
+            )
+            is Overlay.HideIntro -> MinUiHideIntro(
+                name = o.entry.name,
+                onConfirm = { hideNow(o.entry) },
+                onCancel = { overlay = null },
             )
         }
 
