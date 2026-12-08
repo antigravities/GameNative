@@ -159,6 +159,8 @@ class PluviaApp : SplitCompatApplication() {
         // can't issue tokens without the fork's (absent) cloud project number anyway.
         if (!BuildConfig.MINIMAL_UI) {
             setupAnalyticsAndIntegrity()
+        } else {
+            app.gamenative.ui.screen.minimal.MinimalHiddenGames.install(this)
         }
 
         Thread {

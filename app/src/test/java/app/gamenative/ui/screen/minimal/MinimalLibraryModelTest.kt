@@ -90,6 +90,25 @@ class MinimalLibraryModelTest {
         assertEquals(GameStorage.UNKNOWN, c.entries.single { it.appId == 3 }.storage)
     }
 
+    @Test fun hiddenGamesLeftOutUntilRevealed() {
+        val rows = listOf(row(1, "A"), row(2, "B"))
+        val locked = buildMinimalLibrary(rows, setOf(1, 2), emptySet(), emptyMap(), hidden = setOf(2))
+        assertEquals(listOf(1), locked.entries.map { it.appId })
+        assertEquals(1, locked.hiddenCount)
+
+        val shown = buildMinimalLibrary(rows, setOf(1, 2), emptySet(), emptyMap(), hidden = setOf(2), revealed = true)
+        assertEquals(listOf(1, 2), shown.entries.map { it.appId })
+        assertEquals(true, shown.entries.single { it.appId == 2 }.hidden)
+        assertEquals(false, shown.entries.single { it.appId == 1 }.hidden)
+        assertEquals(0, shown.hiddenCount)
+    }
+
+    @Test fun allHiddenIsNotSyncing() {
+        val c = buildMinimalLibrary(listOf(row(1, "A")), setOf(1), emptySet(), emptyMap(), hidden = setOf(1))
+        assertTrue(c.entries.isEmpty())
+        assertEquals(false, c.isSyncing)
+    }
+
     @Test fun archivedOnlyReportedForInstalledGames() {
         val rows = listOf(row(1, "A"), row(2, "B"))
         val c = buildMinimalLibrary(rows, setOf(1, 2), setOf(1), emptyMap(), archived = setOf(1, 2))

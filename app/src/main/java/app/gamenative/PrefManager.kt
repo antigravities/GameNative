@@ -1155,7 +1155,13 @@ object PrefManager {
         get() = getPref(MINIMAL_COLLECTION_NAME, "")
         set(value) { setPref(MINIMAL_COLLECTION_NAME, value) }
 
-    private val LIBRARY_STEAM_COLLECTIONS_SKIPPED_DYNAMIC = booleanPreferencesKey("library_steam_collections_skipped_dynamic")
+    // modernMinimal: Steam app ids hidden from the launcher (comma-separated).
+    private val MINIMAL_HIDDEN_APP_IDS = stringPreferencesKey("minimal_hidden_app_ids")
+    var minimalHiddenAppIds: Set<Int>
+        get() = getPref(MINIMAL_HIDDEN_APP_IDS, "").split(',').mapNotNullTo(HashSet()) { it.trim().toIntOrNull() }
+        set(value) { setPref(MINIMAL_HIDDEN_APP_IDS, value.sorted().joinToString(",")) }
+
+    private val LIBRARY_STEAM_COLLECTIONS_SKIPPED_DYNAMIC =booleanPreferencesKey("library_steam_collections_skipped_dynamic")
     var librarySteamCollectionsSkippedDynamic: Boolean
         get() = getPref(LIBRARY_STEAM_COLLECTIONS_SKIPPED_DYNAMIC, false)
         set(value) { setPref(LIBRARY_STEAM_COLLECTIONS_SKIPPED_DYNAMIC, value) }

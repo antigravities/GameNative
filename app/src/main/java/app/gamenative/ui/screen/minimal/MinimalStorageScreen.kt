@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,7 +49,13 @@ import timber.log.Timber
  * One storage-manager row plus where its game files live (for the SD glyph and the move actions)
  * and, for a usable container, what archiving needs to know about it.
  */
-private data class StorageRow(val entry: Entry, val location: StorageLocation, val archive: ArchiveCandidate?)
+private data class StorageRow(
+    val entry: Entry,
+    val location: StorageLocation,
+    val archive: ArchiveCandidate?,
+    /** Steam app id, for hiding hidden games; null for other stores. */
+    val steamId: Int?,
+)
 
 private val StorageRow.archived: Boolean get() = archive?.archived == true
 
@@ -77,12 +84,18 @@ private sealed interface StorageOverlay {
     data class Archiving(val name: String, val index: Int, val total: Int, val stopping: Boolean = false) : StorageOverlay
 }
 
+/** The Steam app id behind [e], or null when it isn't a Steam game. */
+private fun steamGameId(e: Entry): Int? {
+    val id = ContainerStorageManager.normalizeContainerId(e.containerId)
+    return ContainerStorageManager.extractGameId(id)
+        ?.takeIf { (e.gameSource ?: ContainerStorageManager.detectGameSource(id)) == GameSource.STEAM }
+}
+
 /** Archive facts for a container that's in a usable state; Steam is the only store with cloud saves here. */
 private fun archiveCandidate(context: Context, e: Entry, playHistory: Map<String, Long>): ArchiveCandidate? {
     if (!e.hasContainer || e.status != ContainerStorageManager.Status.READY) return null
     val id = ContainerStorageManager.normalizeContainerId(e.containerId)
-    val steamId = ContainerStorageManager.extractGameId(id)
-        ?.takeIf { (e.gameSource ?: ContainerStorageManager.detectGameSource(id)) == GameSource.STEAM }
+    val steamId = steamGameId(e)
     return ArchiveCandidate(
         gameId = steamId ?: -1,
         name = e.name(context),
@@ -97,7 +110,12 @@ private suspend fun scanStorage(context: Context, playHistory: Map<String, Long>
     val entries = ContainerStorageManager.loadEntries(context)
     StorageScan(
         rows = entries.map {
-            StorageRow(it, ContainerStorageManager.getStorageLocation(context, it), archiveCandidate(context, it, playHistory))
+            StorageRow(
+                it,
+                ContainerStorageManager.getStorageLocation(context, it),
+                archiveCandidate(context, it, playHistory),
+                steamGameId(it),
+            )
         },
         internal = ContainerStorageManager.getInternalVolumeInfo(context),
         external = ContainerStorageManager.getExternalVolumeInfo(context),
@@ -141,14 +159,25 @@ fun MinimalStorageScreen(loadPlayHistory: suspend () -> Map<String, Long>, onClo
                 StorageScan(emptyList(), null, null)
             }
             scan = result
-            listState = listState.resized(result.rows.size, pageSize)
         }
     }
     LaunchedEffect(Unit) { reload() }
-    LaunchedEffect(pageSize) { listState = listState.resized(scan?.rows?.size ?: 0, pageSize) }
 
-    val rows = scan?.rows.orEmpty()
+    // Hidden games are left out (list, actions and bulk archive) unless they've been revealed.
+    val hidden by MinimalHiddenGames.hiddenIds.collectAsState()
+    val revealed by MinimalHiddenGames.revealed.collectAsState()
+    val rows = remember(scan, hidden, revealed) {
+        scan?.rows.orEmpty().filterNot { !revealed && it.steamId != null && it.steamId in hidden }
+    }
+    LaunchedEffect(rows.size, pageSize) { listState = listState.resized(rows.size, pageSize) }
     val selected = rows.getOrNull(listState.selected)
+
+    // Hidden again (screen off / background): drop any per-game prompt that may be about one.
+    LaunchedEffect(Unit) {
+        MinimalHiddenGames.revealed.collect { shown ->
+            if (!shown && (overlay is StorageOverlay.Actions || overlay is StorageOverlay.Confirm)) overlay = null
+        }
+    }
 
     // A move can take a while on a slow card, and archiving syncs each game first; don't let the
     // screen sleep in the middle of either.
