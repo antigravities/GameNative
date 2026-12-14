@@ -107,6 +107,8 @@ class PluviaApp : SplitCompatApplication() {
 
         // Init our datastore preferences.
         PrefManager.init(this)
+        // The MCP server never survives process death, so a fresh process starts with it off.
+        PrefManager.mcpServerEnabledUntil = 0L
         app.gamenative.theme.ThemeManager.init(this) { spec -> app.gamenative.ui.theme.preloadThemeFont(spec.fontFile) }
         app.gamenative.theme.sound.SoundPackManager.init(this)
         PlayBilling.init(this)

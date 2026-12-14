@@ -18,7 +18,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.res.stringResource
+import android.text.format.DateFormat
 import app.gamenative.CrashHandler
+import app.gamenative.mcp.McpServerService
+import java.util.Date
 import coil.annotation.ExperimentalCoilApi
 import coil.imageLoader
 import app.gamenative.R
@@ -219,6 +222,33 @@ fun SettingsGroupDebug() {
                 enableBox86Logs = it
                 if (!isPreview) {
                     WinlatorPrefManager.putBoolean("enable_box86_64_logs", it)
+                }
+            },
+        )
+        val mcpRunningUntil = if (isPreview) 0L else McpServerService.runningUntil.longValue
+        SettingsSwitch(
+            colors = settingsTileColorsAlt(),
+            state = mcpRunningUntil > 0L,
+            title = { Text(text = stringResource(R.string.settings_debug_mcp_server_title)) },
+            subtitle = {
+                Text(
+                    text = if (mcpRunningUntil > 0L) {
+                        val port = PrefManager.mcpServerPort
+                        val host = McpServerService.lanAddress() ?: "<device-ip>"
+                        stringResource(
+                            R.string.settings_debug_mcp_server_on,
+                            "http://$host:$port${McpServerService.SSE_PATH}",
+                            "ws://$host:$port${McpServerService.WS_PATH}",
+                            DateFormat.getTimeFormat(context).format(Date(mcpRunningUntil)),
+                        )
+                    } else {
+                        stringResource(R.string.settings_debug_mcp_server_off)
+                    },
+                )
+            },
+            onCheckedChange = {
+                if (!isPreview) {
+                    if (it) McpServerService.enable(context) else McpServerService.disable(context)
                 }
             },
         )

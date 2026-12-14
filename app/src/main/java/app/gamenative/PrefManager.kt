@@ -2231,4 +2231,15 @@ object PrefManager {
     var sharedShaderCache: Boolean
         get() = getPref(SHARED_SHADER_CACHE, true)
         set(value) { setPref(SHARED_SHADER_CACHE, value) }
+
+    // MCP server: epoch ms after which the server auto-disables; 0 = off.
+    private val MCP_SERVER_ENABLED_UNTIL = longPreferencesKey("mcp_server_enabled_until")
+    var mcpServerEnabledUntil: Long
+        get() = getPref(MCP_SERVER_ENABLED_UNTIL, 0L)
+        set(value) { setPref(MCP_SERVER_ENABLED_UNTIL, value) }
+
+    private val MCP_SERVER_PORT = intPreferencesKey("mcp_server_port")
+    var mcpServerPort: Int
+        get() = getPref(MCP_SERVER_PORT, 8765)
+        set(value) { setPref(MCP_SERVER_PORT, value) }
 }

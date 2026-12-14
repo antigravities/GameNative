@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.Intent
 import app.gamenative.PluviaApp
 import app.gamenative.events.AndroidEvent
+import app.gamenative.mcp.McpConnectionGate
+import app.gamenative.mcp.McpServerService
 import timber.log.Timber
 
 /**
@@ -29,6 +31,11 @@ class NotificationActionReceiver : BroadcastReceiver() {
                 PluviaApp.events.emit(AndroidEvent.EndProcess)
             }
             NotificationHelper.ACTION_SUPPORT_STOP -> SupportReplyWatchService.stop(context)
+            McpServerService.ACTION_STOP -> McpServerService.disable(context)
+            McpConnectionGate.ACTION_ALLOW, McpConnectionGate.ACTION_DENY -> McpConnectionGate.resolve(
+                intent.getIntExtra(McpConnectionGate.EXTRA_REQUEST_ID, -1),
+                allowed = intent.action == McpConnectionGate.ACTION_ALLOW,
+            )
         }
     }
 }
