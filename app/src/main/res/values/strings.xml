@@ -1550,6 +1550,24 @@
     <string name="settings_debug_clear_cache_title">Clear Image Cache</string>
     <string name="settings_debug_clear_cache_subtitle">Remove all images that were loaded.</string>
 
+    <!-- MCP server -->
+    <string name="settings_debug_mcp_server_title">MCP server</string>
+    <string name="settings_debug_mcp_server_off">Lets MCP clients on your network connect to GameNative. Each connection must be approved here. Turns off automatically after 24 hours.</string>
+    <string name="settings_debug_mcp_server_on">Running at %1$s (SSE) and %2$s (WebSocket). Turns off at %3$s.</string>
+    <string name="mcp_server_channel_name">MCP server</string>
+    <string name="mcp_server_notification_title">MCP server running</string>
+    <string name="mcp_server_notification_text">%1$s · turns off at %2$s</string>
+    <string name="mcp_server_no_network">port %1$d (no network address)</string>
+    <string name="mcp_server_stop">Stop</string>
+    <string name="mcp_server_start_failed">MCP server could not start on port %1$d</string>
+    <string name="mcp_request_channel_name">MCP connection requests</string>
+    <string name="mcp_request_channel_description">Asks before an MCP client may connect</string>
+    <string name="mcp_request_title">Allow MCP connection?</string>
+    <string name="mcp_request_text">%1$s (%2$s) wants to connect to GameNative\'s MCP server.</string>
+    <string name="mcp_request_unknown_client">unknown client</string>
+    <string name="mcp_request_allow">Allow</string>
+    <string name="mcp_request_deny">Deny</string>
+
     <!-- Settings: Info Group -->
     <string name="settings_info_title">Info</string>
     <string name="settings_info_send_tip_title">Become a member</string>
