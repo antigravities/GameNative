@@ -10,9 +10,17 @@ class CoreLoadSampler {
     private var lastTotal = LongArray(0)
     private var lastIdle = LongArray(0)
 
+    /**
+     * Per-core load from the last [sample], indexed by cpu number; null for a core with no value
+     * that cycle. Empty before the first comparable sample.
+     */
+    var lastPerCore: List<Int?> = emptyList()
+        private set
+
     fun reset() {
         lastTotal = LongArray(0)
         lastIdle = LongArray(0)
+        lastPerCore = emptyList()
     }
 
     fun sample(): Int? {
@@ -45,14 +53,17 @@ class CoreLoadSampler {
         lastTotal = total
         lastIdle = idle
         var max: Int? = null
+        val perCore = arrayOfNulls<Int>(if (prevTotal.isEmpty()) 0 else size)
         for (index in 0 until minOf(size, prevTotal.size)) {
             if (total[index] < 0L || prevTotal[index] < 0L) continue
             val totalDiff = total[index] - prevTotal[index]
             if (totalDiff <= 0L) continue
             val busy = (totalDiff - (idle[index] - prevIdle[index])).coerceIn(0L, totalDiff)
             val pct = (busy * 100L / totalDiff).toInt()
+            perCore[index] = pct
             if (max == null || pct > max) max = pct
         }
+        lastPerCore = perCore.toList()
         return max
     }
 

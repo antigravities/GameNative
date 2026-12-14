@@ -582,6 +582,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         PowerManager.resume()
         PluviaApp.isActivityInForeground = true
+        PluviaApp.resumedActivity = java.lang.ref.WeakReference(this)
 
         lifecycleScope.launch { app.gamenative.launch.LaunchReadiness.refresh() }
         // Re-apply immersive mode to ensure fullscreen persists
@@ -651,6 +652,7 @@ class MainActivity : ComponentActivity() {
         }
         PowerManager.pause()
         PluviaApp.isActivityInForeground = false
+        PluviaApp.resumedActivity = null
         if (hasReadyGameLifecycleState("pause")) {
             when {
                 PluviaApp.isNeverSuspendMode() -> {

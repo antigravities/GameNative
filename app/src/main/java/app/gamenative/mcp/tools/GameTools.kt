@@ -5,15 +5,8 @@ import app.gamenative.utils.ContainerStorageManager
 import app.gamenative.utils.ContainerUtils
 import com.winlator.container.ContainerManager
 import io.modelcontextprotocol.kotlin.sdk.server.Server
-import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
-import io.modelcontextprotocol.kotlin.sdk.types.TextContent
-import io.modelcontextprotocol.kotlin.sdk.types.ToolAnnotations
 import io.modelcontextprotocol.kotlin.sdk.types.ToolSchema
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -22,11 +15,6 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
-import timber.log.Timber
-
-private const val TAG = "McpGameTools"
-private val prettyJson = Json { prettyPrint = true }
-private val readOnly = ToolAnnotations(readOnlyHint = true, destructiveHint = false, idempotentHint = true)
 
 /** Read-only tools over installed games and their Wine containers. */
 fun Server.registerGameTools(context: Context) {
@@ -98,19 +86,3 @@ fun Server.registerGameTools(context: Context) {
         }
     }
 }
-
-/** Runs [block] on IO; a JsonElement becomes a text result, a CallToolResult passes through, failures become isError. */
-private suspend fun runTool(name: String, block: suspend () -> Any): CallToolResult = try {
-    when (val result = withContext(Dispatchers.IO) { block() }) {
-        is CallToolResult -> result
-        is JsonElement -> CallToolResult(content = listOf(TextContent(prettyJson.encodeToString(JsonElement.serializer(), result))))
-        else -> toolError("Unexpected result type from $name")
-    }
-} catch (e: CancellationException) {
-    throw e
-} catch (e: Exception) {
-    Timber.tag(TAG).w(e, "Tool %s failed", name)
-    toolError("$name failed: ${e.message ?: e.javaClass.simpleName}")
-}
-
-private fun toolError(message: String) = CallToolResult(content = listOf(TextContent(message)), isError = true)

@@ -63,6 +63,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import app.gamenative.MainActivity
+import app.gamenative.mcp.McpLaunchSession
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -1952,6 +1953,15 @@ fun XServerScreen(
         Timber.i("onForceCloseApp")
         exit(ui.xServerView!!.getxServer().winHandler, ui.frameRating, currentAppInfo, container, appId, onExit, navigateBack, "force_close")
     }
+    val onExitGameRequested: (AndroidEvent.ExitGameRequested) -> Unit = { event ->
+        Timber.i("onExitGameRequested: ${event.reason}")
+        // Same as the quick menu's Exit: resume suspended processes so they get SIGTERM cleanly.
+        if (PluviaApp.isOverlayPaused && !neverSuspend) {
+            PluviaApp.xEnvironment?.resumeGameProcesses()
+        }
+        clearOverlayPauseState()
+        exit(ui.xServerView!!.getxServer().winHandler, ui.frameRating, currentAppInfo, container, appId, onExit, navigateBack, event.reason)
+    }
     val onPlayingBlocked: (SteamEvent.PlayingBlocked) -> Unit = { event ->
         if (isOffline || container.isSteamOfflineMode()) {
             Timber.i("onPlayingBlocked suppressed (offline=$isOffline, containerOffline=${container.isSteamOfflineMode()})")
@@ -1975,6 +1985,7 @@ fun XServerScreen(
         PluviaApp.events.on<AndroidEvent.MotionEvent, Boolean>(onMotionEvent)
         PluviaApp.events.on<AndroidEvent.GuestProgramTerminated, Unit>(onGuestProgramTerminated)
         PluviaApp.events.on<SteamEvent.ForceCloseApp, Unit>(onForceCloseApp)
+        PluviaApp.events.on<AndroidEvent.ExitGameRequested, Unit>(onExitGameRequested)
         PluviaApp.events.on<SteamEvent.PlayingBlocked, Unit>(onPlayingBlocked)
         PluviaApp.events.on<AndroidEvent.SteamHostFailed, Unit>(onSteamHostFailed)
         // Minimal build: don't re-log every guest output line through Timber.
@@ -1986,6 +1997,7 @@ fun XServerScreen(
             PluviaApp.events.off<AndroidEvent.MotionEvent, Boolean>(onMotionEvent)
             PluviaApp.events.off<AndroidEvent.GuestProgramTerminated, Unit>(onGuestProgramTerminated)
             PluviaApp.events.off<SteamEvent.ForceCloseApp, Unit>(onForceCloseApp)
+            PluviaApp.events.off<AndroidEvent.ExitGameRequested, Unit>(onExitGameRequested)
             PluviaApp.events.off<SteamEvent.PlayingBlocked, Unit>(onPlayingBlocked)
             PluviaApp.events.off<AndroidEvent.SteamHostFailed, Unit>(onSteamHostFailed)
             ProcessHelper.removeDebugCallback(debugCallback)
@@ -4673,9 +4685,13 @@ private fun setupXEnvironment(
                 "-all",
         )
     }
+    // One-off settings from an MCP launch_game request; injected below, never saved to the container.
+    val mcpLaunch = if (bootToContainer || testGraphics) null else McpLaunchSession.take(appId)
+    // MCP launches collect metrics from the first frame so get_performance can read the whole run.
+    if (mcpLaunch != null) PowerManager.externalMetricsDemand = true
     // capture debug output to file if either Wine or Box86/64 logging is enabled
     var logFile: File? = null
-    val captureLogs = debugRun || enableWineDebug || enableBox86Logs
+    val captureLogs = debugRun || enableWineDebug || enableBox86Logs || mcpLaunch?.captureLog == true
     if (captureLogs) {
         val wineLogDir = File(context.getExternalFilesDir(null), "wine_logs")
         wineLogDir.mkdirs()
@@ -4798,6 +4814,15 @@ private fun setupXEnvironment(
         }
 
         envVars.putAll(container.envVars)
+        // MCP launch overrides win over container env and the Settings WINEDEBUG; this launch only.
+        mcpLaunch?.let { request ->
+            request.env.forEach { (key, value) -> envVars.put(key, value) }
+            request.wineDebug?.let { envVars.put("WINEDEBUG", it) }
+            Timber.i(
+                "MCP launch overrides for %s: env keys=%s, WINEDEBUG=%s, captureLog=%s",
+                appId, request.env.keys, request.wineDebug ?: "(unchanged)", request.captureLog,
+            )
+        }
         if (container.isLoadMods && !bootToContainer && !testGraphics) ModDllOverrides.apply(container, envVars)
         StoreLaunch.applyEnvironment(envVars, storeLaunchEnvironment)
         immersiveHooks?.windowsVr?.afterContainerEnvironmentMerged(envVars, container)

@@ -1534,8 +1534,15 @@
     <string name="mcp_server_no_network">port %1$d (no network address)</string>
     <string name="mcp_server_stop">Stop</string>
     <string name="mcp_server_start_failed">MCP server could not start on port %1$d</string>
-    <string name="mcp_request_channel_name">MCP connection requests</string>
-    <string name="mcp_request_channel_description">Asks before an MCP client may connect</string>
+    <string name="mcp_request_channel_name">MCP requests</string>
+    <string name="mcp_request_channel_description">Asks before an MCP client may connect or change settings</string>
+    <string name="mcp_config_change_title">Change %1$s setting?</string>
+    <string name="mcp_config_change_text">%1$s\n\nBefore: %2$s\n\nAfter: %3$s</string>
+    <string name="mcp_file_write_title">Write a file in %1$s?</string>
+    <string name="mcp_file_write_text">%1$s\n\n%2$s\n\n%3$s, %4$d bytes</string>
+    <string name="mcp_file_write_new">New file</string>
+    <string name="mcp_file_write_overwrite">Overwrite existing file (%1$d bytes)</string>
+    <string name="mcp_file_write_append">Append to existing file</string>
     <string name="mcp_request_title">Allow MCP connection?</string>
     <string name="mcp_request_text">%1$s (%2$s) wants to connect to GameNative\'s MCP server.</string>
     <string name="mcp_request_unknown_client">unknown client</string>
