@@ -155,13 +155,13 @@ class McpServerService : Service() {
             }
 
             routing {
-                mcp(SSE_PATH) { GameNativeMcpServer.create() }
+                mcp(SSE_PATH) { GameNativeMcpServer.create(appContext) }
                 // Not the SDK's mcpWebSocket(): its route doesn't select the "mcp" subprotocol in
                 // the handshake response (although its transport requires the client to offer
                 // it), so spec-following clients drop the connection. protocol = … makes Ktor
                 // echo Sec-WebSocket-Protocol: mcp. Body mirrors the SDK's mcpWebSocketEndpoint.
                 webSocket(WS_PATH, protocol = MCP_SUBPROTOCOL) {
-                    val session = GameNativeMcpServer.create()
+                    val session = GameNativeMcpServer.create(appContext)
                         .createSession(WebSocketMcpServerTransport(this))
                     try {
                         awaitCancellation()
