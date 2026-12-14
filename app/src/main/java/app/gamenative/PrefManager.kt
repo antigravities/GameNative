@@ -1154,6 +1154,12 @@ object PrefManager {
         get() = getPref(MINIMAL_HIDDEN_APP_IDS, "").split(',').mapNotNullTo(HashSet()) { it.trim().toIntOrNull() }
         set(value) { setPref(MINIMAL_HIDDEN_APP_IDS, value.sorted().joinToString(",")) }
 
+    // modernMinimal: show the selected game's box art next to / above the list.
+    private val MINIMAL_SHOW_BOX_ART = booleanPreferencesKey("minimal_show_box_art")
+    var minimalShowBoxArt: Boolean
+        get() = getPref(MINIMAL_SHOW_BOX_ART, true)
+        set(value) { setPref(MINIMAL_SHOW_BOX_ART, value) }
+
     private val LIBRARY_STEAM_COLLECTIONS_SKIPPED_DYNAMIC =booleanPreferencesKey("library_steam_collections_skipped_dynamic")
     var librarySteamCollectionsSkippedDynamic: Boolean
         get() = getPref(LIBRARY_STEAM_COLLECTIONS_SKIPPED_DYNAMIC, false)
