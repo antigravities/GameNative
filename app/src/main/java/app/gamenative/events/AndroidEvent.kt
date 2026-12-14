@@ -15,6 +15,9 @@ interface AndroidEvent<T> : Event<T> {
     data object RotateLauncherOrientation : AndroidEvent<Unit>
     data object ActivityDestroyed : AndroidEvent<Unit>
     data object GuestProgramTerminated : AndroidEvent<Unit>
+
+    /** Asks the running game session to exit as if "Exit game" was chosen (e.g. MCP stop_game). */
+    data class ExitGameRequested(val reason: String) : AndroidEvent<Unit>
     data class SteamHostFailed(val message: String) : AndroidEvent<Unit>
 
     // fires after webView.destroy() returns; save-sync waits on it because the leveldb lock releases post-destroy.

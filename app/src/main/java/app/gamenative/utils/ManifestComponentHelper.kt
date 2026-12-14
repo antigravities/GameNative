@@ -69,6 +69,13 @@ object ManifestComponentHelper {
         return entries.filter { entry -> entry.variant?.lowercase(Locale.ENGLISH) == variant?.lowercase(Locale.ENGLISH) }
     }
 
+    /** Version name of an installed content profile as the container config refers to it (type prefix dropped). */
+    fun installedProfileName(profile: ContentProfile): String {
+        val entry = ContentsManager.getEntryName(profile)
+        val firstDash = entry.indexOf('-')
+        return if (firstDash >= 0 && firstDash + 1 < entry.length) entry.substring(firstDash + 1) else entry
+    }
+
     suspend fun loadInstalledContentLists(
         context: Context,
     ): InstalledContentListsAndDrivers = withContext(Dispatchers.IO) {
@@ -82,11 +89,7 @@ object ManifestComponentHelper {
                 list: List<ContentProfile>?,
             ): List<String> {
                 if (list == null) return emptyList()
-                return list.filter { profile -> profile.remoteUrl == null }.map { profile ->
-                    val entry = ContentsManager.getEntryName(profile)
-                    val firstDash = entry.indexOf('-')
-                    if (firstDash >= 0 && firstDash + 1 < entry.length) entry.substring(firstDash + 1) else entry
-                }
+                return list.filter { profile -> profile.remoteUrl == null }.map(::installedProfileName)
             }
 
             InstalledContentLists(

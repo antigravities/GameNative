@@ -59,7 +59,7 @@ import timber.log.Timber
  * Foreground service hosting the MCP server on the LAN (`0.0.0.0:<port>`):
  *  - SSE at `/sse` (GET opens the stream, POST `/sse?sessionId=…` carries client messages)
  *  - WebSocket at `/ws`
- * Every new SSE stream / WebSocket must be approved on the device ([McpConnectionGate]).
+ * Every new SSE stream / WebSocket must be approved on the device ([McpApprovals]).
  * The service stops itself at the expiry passed to [enable] (24h after the user turns it on).
  */
 class McpServerService : Service() {
@@ -121,7 +121,7 @@ class McpServerService : Service() {
     override fun onDestroy() {
         runningUntil.longValue = 0L
         PrefManager.mcpServerEnabledUntil = 0L
-        McpConnectionGate.denyAll()
+        McpApprovals.denyAll()
         val running = server
         server = null
         if (running != null) {
@@ -138,16 +138,24 @@ class McpServerService : Service() {
             install(SSE)
             install(WebSockets)
 
-            // Gate the requests that open a new connection: the SSE stream (GET /sse) and the
-            // WebSocket upgrade (/ws). POST /sse?sessionId=… is only accepted by the SDK for a
-            // session that already exists, i.e. one that was approved.
+            // Runs before routing. Only exact canonical paths get through (see McpRequestGate):
+            // anything else is a 404 here, so the router can never resolve a different spelling
+            // (//ws, /%77s) to a handler the gate didn't check. New sessions (GET /sse, /ws) need
+            // the user's approval; POST /sse?sessionId=… only reaches an already-approved session.
             intercept(ApplicationCallPipeline.Plugins) {
                 val path = call.request.path()
-                val opensConnection = (path == SSE_PATH && call.request.httpMethod == HttpMethod.Get) ||
-                    path == WS_PATH
-                if (!opensConnection) return@intercept
+                when (McpRequestGate.decide(path, call.request.httpMethod)) {
+                    McpRequestGate.Decision.PASS -> return@intercept
+                    McpRequestGate.Decision.REJECT -> {
+                        Timber.tag(TAG).d("Rejected non-canonical request %s %s", call.request.httpMethod.value, path.take(200))
+                        call.respondText("Not found", status = HttpStatusCode.NotFound)
+                        finish()
+                        return@intercept
+                    }
+                    McpRequestGate.Decision.PROMPT -> Unit
+                }
                 val remote = call.request.origin.remoteAddress
-                val allowed = McpConnectionGate.awaitApproval(appContext, remote, call.request.userAgent())
+                val allowed = McpApprovals.awaitConnection(appContext, remote, call.request.userAgent())
                 if (!allowed) {
                     call.respondText("Connection denied on the device", status = HttpStatusCode.Forbidden)
                     finish()

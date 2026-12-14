@@ -76,6 +76,20 @@ object PerformanceMetricsCollector {
     var latestCoreMaxPercent: Int? = null
         private set
 
+    /** Bottleneck verdict of the last cycle; null before the first one. */
+    @Volatile
+    var latestBottleneck: Bottleneck? = null
+        private set
+
+    /** Per-core load of the last cycle (index = cpu number, null = no value); null while unknown. */
+    @Volatile
+    var latestCoreLoads: List<Int?>? = null
+        private set
+
+    /** This session's JSONL log, or null when not logging. */
+    val sessionLogPath: String?
+        get() = sessionLog.path
+
     /** Refresh rate of the default display, read at session start. */
     val refreshRateHz: Float
         get() = displayRefreshRate
@@ -88,6 +102,8 @@ object PerformanceMetricsCollector {
         ThermalHeadroom.reset()
         coreSampler.reset()
         latestCoreMaxPercent = null
+        latestCoreLoads = null
+        latestBottleneck = null
         displayRefreshRate = readDisplayRefreshRate(appContext)
         PowerTelemetry.attachBattery(appContext)
         cpuSampler.reset()
@@ -137,6 +153,8 @@ object PerformanceMetricsCollector {
         SessionProcessTelemetry.stop()
         closeLog()
         latestGpuUsage = null
+        latestBottleneck = null
+        latestCoreLoads = null
         PowerManager.latestMetrics = null
         Timber.tag(TAG).i("Collector stopped after %d samples", sampleCount)
         MaliGpuCounters.close()
@@ -191,22 +209,24 @@ object PerformanceMetricsCollector {
         }
         val coreMax = coreSampler.sample()
         latestCoreMaxPercent = coreMax
-        PowerTelemetry.noteBottleneck(
-            BottleneckClassifier.classify(
-                BottleneckInput(
-                    fps = frameStats.fps,
-                    frameMs = if (frameStats.fps > 0f) 1000f / frameStats.fps else 0f,
-                    fpsCap = PowerManager.targetFps,
-                    vsyncHz = displayRefreshRate,
-                    cpuTotalPct = cpu?.percent?.toFloat(),
-                    coreMaxPct = coreMax?.toFloat(),
-                    gpuPct = gpu?.percent?.toFloat(),
-                    gpuFrameMs = GpuFrameTime.current(),
-                    headroom = ThermalHeadroom.latest,
-                    thermalStatus = ThermalHeadroom.latestStatus,
-                ),
+        val coreLoads = coreSampler.lastPerCore.takeIf { it.isNotEmpty() }
+        latestCoreLoads = coreLoads
+        val bottleneck = BottleneckClassifier.classify(
+            BottleneckInput(
+                fps = frameStats.fps,
+                frameMs = if (frameStats.fps > 0f) 1000f / frameStats.fps else 0f,
+                fpsCap = PowerManager.targetFps,
+                vsyncHz = displayRefreshRate,
+                cpuTotalPct = cpu?.percent?.toFloat(),
+                coreMaxPct = coreMax?.toFloat(),
+                gpuPct = gpu?.percent?.toFloat(),
+                gpuFrameMs = GpuFrameTime.current(),
+                headroom = ThermalHeadroom.latest,
+                thermalStatus = ThermalHeadroom.latestStatus,
             ),
         )
+        latestBottleneck = bottleneck
+        PowerTelemetry.noteBottleneck(bottleneck)
 
         val snapshot = MetricsSnapshot(
             timestampMs = System.currentTimeMillis(),
@@ -246,7 +266,7 @@ object PerformanceMetricsCollector {
                 )
             }.onFailure { Timber.tag(TAG).w(it, "Session sample failed") }
         }
-        appendLog(snapshot)
+        appendLog(snapshot, bottleneck, coreMax, coreLoads)
 
         sampleCount++
         if (sampleCount % LOG_EVERY_N_SAMPLES == 0L) {
@@ -326,17 +346,17 @@ object PerformanceMetricsCollector {
         sessionLog.open(metricsDirectory(context), sessionStartMillis)
     }
 
-    private fun appendLog(snapshot: MetricsSnapshot) {
-        sessionLog.append(toJsonLine(snapshot))
+    private fun appendLog(snapshot: MetricsSnapshot, bottleneck: Bottleneck, coreMax: Int?, coreLoads: List<Int?>?) {
+        sessionLog.append(toJsonLine(snapshot, bottleneck, coreMax, coreLoads))
     }
 
-    private fun toJsonLine(snapshot: MetricsSnapshot): String {
+    private fun toJsonLine(snapshot: MetricsSnapshot, bottleneck: Bottleneck, coreMax: Int?, coreLoads: List<Int?>?): String {
         return String.format(
             Locale.US,
             "{\"timestampMs\":%d,\"fps\":%.2f,\"frameTimeP50Ms\":%.2f,\"frameTimeP95Ms\":%.2f," +
                 "\"frameTimeMaxMs\":%.2f,\"slowFrameCount\":%d,\"totalFrameCount\":%d," +
                 "\"cpuUsagePercent\":%s,\"cpuUsageSource\":\"%s\",\"gpuUsagePercent\":%s," +
-                "\"cpuTempC\":%s,\"gpuTempC\":%s}",
+                "\"cpuTempC\":%s,\"gpuTempC\":%s,\"bottleneck\":\"%s\",\"coreMaxPercent\":%s,\"coreLoads\":%s}",
             snapshot.timestampMs,
             snapshot.fps,
             snapshot.frameTimeP50Ms,
@@ -349,6 +369,9 @@ object PerformanceMetricsCollector {
             snapshot.gpuUsagePercent?.let { String.format(Locale.US, "%.1f", it) } ?: "null",
             snapshot.cpuTempC?.toString() ?: "null",
             snapshot.gpuTempC?.toString() ?: "null",
+            bottleneck.key(),
+            coreMax?.toString() ?: "null",
+            coreLoads?.joinToString(",", "[", "]") { it?.toString() ?: "null" } ?: "null",
         )
     }
 
