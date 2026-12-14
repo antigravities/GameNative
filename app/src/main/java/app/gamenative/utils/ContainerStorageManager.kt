@@ -145,7 +145,7 @@ object ContainerStorageManager {
         val known: Boolean,
     )
 
-    private data class InstalledGame(
+    internal data class InstalledGame(
         val appId: String,
         val displayName: String,
         val gameSource: GameSource,
@@ -153,6 +153,19 @@ object ContainerStorageManager {
         val iconUrl: String = "",
         val installSizeBytes: Long? = null,
     )
+
+    /**
+     * Installed games across every store, keyed by container-style app id (`STEAM_123`, …).
+     * Unlike [loadEntries] this skips size resolution, so it never walks install directories
+     * or writes recovered sizes back to the database.
+     */
+    internal suspend fun listInstalledGames(context: Context): List<InstalledGame> = withContext(Dispatchers.IO) {
+        val entryPoint = EntryPointAccessors.fromApplication(
+            context.applicationContext,
+            StorageManagerDaoEntryPoint::class.java,
+        )
+        loadInstalledGames(context, entryPoint, resolveSizes = false).values.toList()
+    }
 
     suspend fun loadEntries(context: Context): List<Entry> = withContext(Dispatchers.IO) {
         val homeDir = File(ImageFs.find(context).rootDir, "home")
@@ -607,11 +620,12 @@ object ContainerStorageManager {
     private suspend fun loadInstalledGames(
         context: Context,
         entryPoint: StorageManagerDaoEntryPoint,
+        resolveSizes: Boolean = true,
     ): Map<String, InstalledGame> {
         val installedGames = linkedMapOf<String, InstalledGame>()
 
         runCatching {
-            loadSteamInstalledGames(entryPoint.steamAppDao(), entryPoint.appInfoDao())
+            loadSteamInstalledGames(entryPoint.steamAppDao(), entryPoint.appInfoDao(), resolveSizes)
         }.onSuccess { games ->
             games.forEach { installedGames[it.appId] = it }
         }.onFailure { e ->
@@ -723,7 +737,11 @@ object ContainerStorageManager {
         return installedGames
     }
 
-    private suspend fun loadSteamInstalledGames(steamAppDao: SteamAppDao, appInfoDao: AppInfoDao): List<InstalledGame> {
+    private suspend fun loadSteamInstalledGames(
+        steamAppDao: SteamAppDao,
+        appInfoDao: AppInfoDao,
+        resolveSizes: Boolean = true,
+    ): List<InstalledGame> {
         val appInfosById = appInfoDao.getAll().associateBy { it.id }
         val recoveredAppInfos = mutableListOf<AppInfo>()
 
@@ -742,18 +760,23 @@ object ContainerStorageManager {
 
         val installedGames = ownerByPath.values.map { (app, installPath) ->
             val appInfo = appInfosById[app.id]
-            val installSizeBytes = estimateSteamInstallSize(app)
-                ?: appInfo?.recoveredInstallSizeBytes?.takeIf { it > 0L }
-                ?: getDirectorySizeIfPresent(installPath)?.also { recoveredSizeBytes ->
-                    buildRecoveredSteamInstallSizeAppInfo(appInfo, app.id, recoveredSizeBytes)?.let { updatedAppInfo ->
-                        recoveredAppInfos += updatedAppInfo
+            // resolveSizes = false: no directory walk and no recovered-size DB write.
+            val installSizeBytes = if (!resolveSizes) {
+                null
+            } else {
+                estimateSteamInstallSize(app)
+                    ?: appInfo?.recoveredInstallSizeBytes?.takeIf { it > 0L }
+                    ?: getDirectorySizeIfPresent(installPath)?.also { recoveredSizeBytes ->
+                        buildRecoveredSteamInstallSizeAppInfo(appInfo, app.id, recoveredSizeBytes)?.let { updatedAppInfo ->
+                            recoveredAppInfos += updatedAppInfo
+                        }
+                        Timber.tag("ContainerStorageManager").i(
+                            "Recovered and cached on-disk Steam size for %s (%s) because installed depot metadata is unavailable",
+                            app.id,
+                            installPath,
+                        )
                     }
-                    Timber.tag("ContainerStorageManager").i(
-                        "Recovered and cached on-disk Steam size for %s (%s) because installed depot metadata is unavailable",
-                        app.id,
-                        installPath,
-                    )
-                }
+            }
             InstalledGame(
                 appId = "${GameSource.STEAM.name}_${app.id}",
                 displayName = app.name.ifBlank { app.id.toString() },
