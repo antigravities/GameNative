@@ -524,6 +524,12 @@ dependencies {
     implementation(libs.timber)
     implementation(libs.zxing)
 
+    // MCP server (official Kotlin SDK) on an embedded Ktor server
+    implementation(libs.mcp.kotlin.sdk.server)
+    implementation(libs.ktor.server.cio)
+    implementation(libs.ktor.server.sse)
+    implementation(libs.ktor.server.websockets)
+
     // Google Protobufs
     implementation(libs.protobuf.java)
 
