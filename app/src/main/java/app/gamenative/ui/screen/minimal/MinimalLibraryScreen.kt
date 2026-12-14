@@ -188,6 +188,7 @@ fun MinimalLibraryScreen(
     val selectedEntry: MinimalEntry? = entries.getOrNull(listState.selected)
 
     var overlay by remember { mutableStateOf<Overlay?>(null) }
+    var showArt by remember { mutableStateOf(PrefManager.minimalShowBoxArt) }
     // A move can take a while on a slow card; don't let the screen sleep in the middle of it.
     KeepScreenOnWhile(overlay is Overlay.Moving)
 
@@ -635,6 +636,8 @@ fun MinimalLibraryScreen(
             when {
                 content.isSyncing -> MinUiMessage(syncStatusLong(sync), Modifier.fillMaxSize())
                 entries.isEmpty() -> MinUiMessage("This collection is empty", Modifier.fillMaxSize())
+                // Box art off: the list gets the whole area, pills uncapped like the portrait list.
+                !showArt -> GameList(Modifier.fillMaxSize(), Dp.Unspecified)
                 m.isPortrait -> Column(modifier = Modifier.fillMaxSize()) {
                     // Portrait / phones: capsule centered in the top part, full-width list below.
                     MinimalArt(
@@ -717,6 +720,11 @@ fun MinimalLibraryScreen(
                         }
                     })
                     add("Storage" to { overlay = Overlay.Storage })
+                    add((if (showArt) "Hide box art" else "Show box art") to {
+                        overlay = null
+                        showArt = !showArt
+                        PrefManager.minimalShowBoxArt = showArt
+                    })
                     add("Steam status: ${personaLabel(PrefManager.personaState)}" to {
                         overlay = Overlay.Status
                     })
