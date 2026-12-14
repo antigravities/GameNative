@@ -17,12 +17,12 @@ import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 
 /**
- * Asks the user, through a heads-up notification with Allow / Deny, whether a new MCP connection
- * may open. Every new SSE stream or WebSocket asks again: nothing is remembered. No answer within
- * [TIMEOUT_MS] counts as Deny.
+ * Asks the user on the device, through a heads-up notification with Allow / Deny, to approve
+ * something an MCP client wants: a new connection, or a change it wants to make. Nothing is
+ * remembered between requests. No answer within [TIMEOUT_MS] counts as Deny.
  */
-object McpConnectionGate {
-    private const val TAG = "McpConnectionGate"
+object McpApprovals {
+    private const val TAG = "McpApprovals"
     private const val CHANNEL_ID = "mcp_connection_requests"
     private const val TIMEOUT_MS = 60_000L
     private const val NOTIFICATION_ID_BASE = 7400
@@ -35,18 +35,34 @@ object McpConnectionGate {
     private val nextId = AtomicInteger(0)
     private val pending = ConcurrentHashMap<Int, CompletableDeferred<Boolean>>()
 
-    suspend fun awaitApproval(context: Context, remote: String, userAgent: String?): Boolean {
+    /** Approval for a new SSE stream / WebSocket from [remote]. */
+    suspend fun awaitConnection(context: Context, remote: String, userAgent: String?): Boolean {
+        val localized = localized(context)
+        val client = userAgent?.takeIf { it.isNotBlank() } ?: localized.getString(R.string.mcp_request_unknown_client)
+        return confirm(
+            context,
+            title = localized.getString(R.string.mcp_request_title),
+            text = localized.getString(R.string.mcp_request_text, remote, client),
+            what = "connection from $remote",
+        )
+    }
+
+    /**
+     * Shows [title] / [text] with Allow and Deny and suspends until the user answers or the prompt
+     * times out. [what] only goes to the log.
+     */
+    suspend fun confirm(context: Context, title: String, text: String, what: String): Boolean {
         val id = nextId.incrementAndGet()
         val decision = CompletableDeferred<Boolean>()
         pending[id] = decision
-        val notificationId = notificationId(id)
+        val notificationId = NOTIFICATION_ID_BASE + id % NOTIFICATION_ID_SPAN
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         return try {
             ensureChannel(context, manager)
-            manager.notify(notificationId, buildRequest(context, id, remote, userAgent))
-            Timber.tag(TAG).i("Connection request #$id from $remote awaiting approval")
+            manager.notify(notificationId, buildPrompt(context, id, title, text))
+            Timber.tag(TAG).i("Request #$id ($what) awaiting approval")
             val allowed = withTimeoutOrNull(TIMEOUT_MS) { decision.await() } ?: false
-            Timber.tag(TAG).i("Connection request #$id from $remote ${if (allowed) "allowed" else "denied"}")
+            Timber.tag(TAG).i("Request #$id ($what) ${if (allowed) "allowed" else "denied"}")
             allowed
         } catch (e: Exception) {
             Timber.tag(TAG).w(e, "Approval prompt failed; denying")
@@ -67,10 +83,10 @@ object McpConnectionGate {
         pending.values.forEach { it.complete(false) }
     }
 
-    private fun notificationId(requestId: Int) = NOTIFICATION_ID_BASE + requestId % NOTIFICATION_ID_SPAN
+    private fun localized(context: Context): Context = LocaleHelper.applyLanguage(context, PrefManager.appLanguage)
 
     private fun ensureChannel(context: Context, manager: NotificationManager) {
-        val localized = LocaleHelper.applyLanguage(context, PrefManager.appLanguage)
+        val localized = localized(context)
         val channel = NotificationChannel(
             CHANNEL_ID,
             localized.getString(R.string.mcp_request_channel_name),
@@ -81,18 +97,13 @@ object McpConnectionGate {
         manager.createNotificationChannel(channel)
     }
 
-    private fun buildRequest(context: Context, id: Int, remote: String, userAgent: String?) =
-        LocaleHelper.applyLanguage(context, PrefManager.appLanguage).let { localized ->
-            val client = userAgent?.takeIf { it.isNotBlank() }
-                ?: localized.getString(R.string.mcp_request_unknown_client)
+    private fun buildPrompt(context: Context, id: Int, title: String, text: String) =
+        localized(context).let { localized ->
             NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(McpServerService.smallIcon())
-                .setContentTitle(localized.getString(R.string.mcp_request_title))
-                .setContentText(localized.getString(R.string.mcp_request_text, remote, client))
-                .setStyle(
-                    NotificationCompat.BigTextStyle()
-                        .bigText(localized.getString(R.string.mcp_request_text, remote, client)),
-                )
+                .setContentTitle(title)
+                .setContentText(text)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(text))
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setCategory(NotificationCompat.CATEGORY_CALL)
                 .setOngoing(true)
