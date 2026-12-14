@@ -2,7 +2,14 @@ package app.gamenative.mcp
 
 import android.content.Context
 import app.gamenative.BuildConfig
+import app.gamenative.mcp.tools.registerComponentTools
+import app.gamenative.mcp.tools.registerConfigTools
+import app.gamenative.mcp.tools.registerContainerFileTools
 import app.gamenative.mcp.tools.registerGameTools
+import app.gamenative.mcp.tools.registerLaunchTools
+import app.gamenative.mcp.tools.registerPerfTools
+import app.gamenative.mcp.tools.registerScreenshotTools
+import app.gamenative.mcp.tools.registerLogTools
 import io.modelcontextprotocol.kotlin.sdk.server.Server
 import io.modelcontextprotocol.kotlin.sdk.server.ServerOptions
 import io.modelcontextprotocol.kotlin.sdk.types.Implementation
@@ -22,5 +29,12 @@ object GameNativeMcpServer {
         ),
     ) {
         registerGameTools(context)
+        registerComponentTools(context)
+        registerLogTools(context)
+        registerContainerFileTools(context)
+        registerLaunchTools(context)
+        registerConfigTools(context)
+        registerPerfTools(context)
+        registerScreenshotTools(context)
     }
 }

@@ -154,6 +154,14 @@ object PowerManager {
     var latestMetrics: MetricsSnapshot? = null
 
     /**
+     * Set when an outside consumer (the MCP get_performance tool, or an MCP launch) needs the
+     * metrics collector this session even where the minimal build would leave it off. Reset by
+     * [stop], so it never outlives the session.
+     */
+    @Volatile
+    var externalMetricsDemand: Boolean = false
+
+    /**
      * Process name of the game [pinGameWithRetry] pinned, or null when nothing is pinned.
      */
     @Volatile
@@ -238,7 +246,8 @@ object PowerManager {
         val wanted = !BuildConfig.MINIMAL_UI ||
             PrefManager.showFps ||
             isProfilePowerControlEnabled() ||
-            currentProfile.adaptiveFpsCapEnabled
+            currentProfile.adaptiveFpsCapEnabled ||
+            externalMetricsDemand
         if (wanted) PerformanceMetricsCollector.start(appContext)
     }
 
@@ -357,6 +366,7 @@ object PowerManager {
         saveProfile()
         AdaptiveFpsCapController.stop()
         PerformanceMetricsCollector.stop()
+        externalMetricsDemand = false
         stopPowerControl()
         (driver as? PServerDriver)?.clearPowerCeilings()
         powerCapSteps = null
