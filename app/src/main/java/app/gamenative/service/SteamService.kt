@@ -4078,6 +4078,58 @@ class SteamService : Service(), IChallengeUrlChanged {
         }
 
         /**
+         * Local-only variant of [isUpdatePending]: cached app info vs. the installed manifests,
+         * for the depots actually installed. No network (unlike getDownloadableDepots, which
+         * queries owned games), so it's safe to run for every installed game.
+         */
+        fun isUpdatePendingLocal(appId: Int, branch: String = "public"): Boolean {
+            val appInfo = getAppInfoOf(appId) ?: return false
+            val installed = installedManifestIds(appId)
+            if (installed.isEmpty()) return false
+            return installed.any { (depotId, onDisk) ->
+                val current = appInfo.depots[depotId]?.manifests?.get(branch)?.gid ?: return@any false
+                current.toULong() != onDisk
+            }
+        }
+
+        /**
+         * Fetches fresh app info for [appIds] from PICS now (bypassing the change feed) and stores
+         * whatever changed, so a following [isUpdatePending] sees the current manifests.
+         * Returns false when not logged in or a request failed.
+         */
+        suspend fun refreshAppInfoNow(appIds: Collection<Int>): Boolean = withContext(Dispatchers.IO) {
+            val service = instance ?: return@withContext false
+            val steamApps = service._steamApps ?: return@withContext false
+            if (!isLoggedIn || appIds.isEmpty()) return@withContext isLoggedIn
+            try {
+                appIds.distinct().chunked(MAX_PICS_BUFFER).forEach { chunk ->
+                    val tokens = runCatching {
+                        steamApps.picsGetAccessTokens(appIds = chunk, packageIds = emptyList()).await().appTokens
+                    }.getOrNull().orEmpty()
+                    val callback = steamApps.picsGetProductInfo(
+                        apps = chunk.map { PICSRequest(id = it, accessToken = tokens[it] ?: 0L) },
+                        packages = emptyList(),
+                    ).await()
+                    val changed = coroutineScope {
+                        callback.results.flatMap { it.apps.values }.map { app ->
+                            async { service.appInfoHttpLimiter.withPermit { service.resolvePicsApp(app) } }
+                        }.awaitAll().filterNotNull()
+                    }
+                    if (changed.isNotEmpty()) {
+                        Timber.i("refreshAppInfoNow: updating ${changed.size} app(s)")
+                        service.db.withTransaction { service.appDao.insertAll(changed) }
+                    }
+                }
+                true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.w(e, "refreshAppInfoNow failed for $appIds")
+                false
+            }
+        }
+
+        /**
          * Which build each depot of `appId` is at, read from the manifest store's installed record
          * (`completed/`'s file names — see [DepotManifestFiles]). A depot with no completed manifest
          * is simply absent: nothing has been installed for it yet, or its last write never finished.

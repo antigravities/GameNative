@@ -1543,6 +1543,10 @@
     <string name="mcp_file_write_new">New file</string>
     <string name="mcp_file_write_overwrite">Overwrite existing file (%1$d bytes)</string>
     <string name="mcp_file_write_append">Append to existing file</string>
+    <string name="mcp_file_delete_title">Delete a file in %1$s?</string>
+    <string name="mcp_file_delete_text">%1$s\n\n%2$s\n\n%3$d bytes</string>
+    <string name="mcp_input_title">Let the agent control %1$s?</string>
+    <string name="mcp_input_text">%1$s\n\nThe connected agent will be able to press keys, type and use the mouse in the game until it disconnects.</string>
     <string name="mcp_request_title">Allow MCP connection?</string>
     <string name="mcp_request_text">%1$s (%2$s) wants to connect to GameNative\'s MCP server.</string>
     <string name="mcp_request_unknown_client">unknown client</string>

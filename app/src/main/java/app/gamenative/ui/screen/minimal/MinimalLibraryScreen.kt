@@ -114,6 +114,9 @@ private sealed interface Overlay {
 
     /** First game ever hidden: explain how to get it back; Y confirms. */
     data class HideIntro(val entry: MinimalEntry) : Overlay
+
+    /** Result of "Check all for updates": games with an update, to update one or all. */
+    data class Updates(val entries: List<MinimalEntry>) : Overlay
 }
 
 /** Overlays that are mid-operation; everything else closes when hidden games are hidden again. */
@@ -485,6 +488,54 @@ fun MinimalLibraryScreen(
         importConfigLauncher.launch(arrayOf("application/json", "text/json", "text/plain"))
     }
 
+    fun canCheckUpdates(): Boolean {
+        if (MinUiSteamConnection.isOffline || !SteamService.isConnected) {
+            overlay = null
+            SnackbarManager.show("Connect to Steam to check for updates")
+            return false
+        }
+        return true
+    }
+
+    /** Fetches fresh app info for [entry], then offers the update or says it's current. */
+    fun checkUpdate(entry: MinimalEntry) {
+        if (!canCheckUpdates()) return
+        overlay = Overlay.Busy("Checking ${entry.name} for updates…")
+        scope.launch {
+            val found = viewModel.checkUpdates(listOf(entry.appId))
+            overlay = null
+            when {
+                found == null -> SnackbarManager.show("Couldn't check ${entry.name} for updates")
+                found.isEmpty() -> SnackbarManager.show("${entry.name} is up to date")
+                else -> overlay = Overlay.Confirm("An update is available for ${entry.name}.", "UPDATE") {
+                    overlay = null
+                    viewModel.update(entry.appId)
+                }
+            }
+        }
+    }
+
+    /** Checks every installed, idle game in the list (hidden ones only while shown). */
+    fun checkAllUpdates() {
+        if (!canCheckUpdates()) return
+        val candidates = entries.filter { it.installed && !it.orphan && it.downloadPercent == null && !it.paused && !it.starting }
+        if (candidates.isEmpty()) {
+            overlay = null
+            SnackbarManager.show("No installed games to check")
+            return
+        }
+        overlay = Overlay.Busy("Checking ${candidates.size} game${if (candidates.size == 1) "" else "s"} for updates…")
+        scope.launch {
+            val found = viewModel.checkUpdates(candidates.map { it.appId })
+            overlay = null
+            when {
+                found == null -> SnackbarManager.show("Couldn't check for updates")
+                found.isEmpty() -> SnackbarManager.show("All games are up to date")
+                else -> overlay = Overlay.Updates(candidates.filter { it.appId in found })
+            }
+        }
+    }
+
     val onA: () -> Unit = {
         selectedEntry?.let { e ->
             when (primaryAction(e)) {
@@ -610,6 +661,7 @@ fun MinimalLibraryScreen(
                         e.starting -> if (e.paused) "RESUMING…" else "INSTALLING…"
                         e.downloadPercent != null -> "${e.downloadPercent}%"
                         e.paused -> "PAUSED"
+                        e.updateAvailable && !e.orphan -> "UPDATE"
                         e.orphan -> "REMOVED"
                         e.archived -> "ARCHIVED"
                         e.hidden -> "HIDDEN"
@@ -697,6 +749,16 @@ fun MinimalLibraryScreen(
                         if (e.installed) add("Import config" to { importConfig(e) })
                         if (e.installed) add("Export config" to { exportConfig(e) })
                         val idle = e.downloadPercent == null && !e.paused && !e.starting
+                        if (e.installed && idle && !e.orphan) {
+                            add((if (e.updateAvailable) "Update game" else "Check for update") to {
+                                if (e.updateAvailable) {
+                                    overlay = null
+                                    viewModel.update(e.appId)
+                                } else {
+                                    checkUpdate(e)
+                                }
+                            })
+                        }
                         if (e.installed && idle && e.storage == GameStorage.INTERNAL) add("Move to SD card" to { confirmMove(e, toSdCard = true) })
                         if (e.installed && idle && e.storage == GameStorage.SD_CARD) add("Move to internal storage" to { confirmMove(e, toSdCard = false) })
                         if (e.installed && idle && e.cloudSaves && !e.archived) add("Archive container" to { confirmArchive(e) })
@@ -719,6 +781,7 @@ fun MinimalLibraryScreen(
                             SnackbarManager.show("Can't refresh while offline")
                         }
                     })
+                    add("Check all for updates" to { checkAllUpdates() })
                     add("Storage" to { overlay = Overlay.Storage })
                     add((if (showArt) "Hide box art" else "Show box art") to {
                         overlay = null
@@ -876,6 +939,26 @@ fun MinimalLibraryScreen(
                     overlay = null
                     MinimalHiddenGames.reveal()
                     SnackbarManager.show("Hidden games shown")
+                },
+                onDismiss = { overlay = null },
+            )
+            is Overlay.Updates -> MinUiMenu(
+                title = "Updates available",
+                items = buildList<Pair<String, () -> Unit>> {
+                    if (o.entries.size > 1) {
+                        add("Update all (${o.entries.size})" to {
+                            overlay = null
+                            o.entries.forEach { viewModel.update(it.appId) }
+                        })
+                    }
+                    o.entries.forEach { e ->
+                        add("Update ${e.name}" to {
+                            // Stay on the list for the rest; drop the one just started.
+                            val rest = o.entries - e
+                            overlay = if (rest.isEmpty()) null else Overlay.Updates(rest)
+                            viewModel.update(e.appId)
+                        })
+                    }
                 },
                 onDismiss = { overlay = null },
             )
