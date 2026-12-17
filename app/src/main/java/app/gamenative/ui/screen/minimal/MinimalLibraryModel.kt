@@ -24,6 +24,8 @@ data class MinimalEntry(
     val cloudSaves: Boolean = false,
     /** Hidden by the user; only listed while hidden games are revealed. */
     val hidden: Boolean = false,
+    /** Installed, and the cached Steam app info lists a newer build than what's on disk. */
+    val updateAvailable: Boolean = false,
 )
 
 /** Install location of a game, as far as moving it between storages is concerned. */
@@ -63,6 +65,7 @@ fun buildMinimalLibrary(
     cloudSaves: Set<Int> = emptySet(),
     hidden: Set<Int> = emptySet(),
     revealed: Boolean = false,
+    updates: Set<Int> = emptySet(),
 ): MinimalLibraryContent {
     val all = rows.asSequence()
         .filter { it.receivedPics && it.type in LAUNCHABLE_TYPES }
@@ -83,6 +86,7 @@ fun buildMinimalLibrary(
                 archived = isInstalled && row.id in archived,
                 cloudSaves = isInstalled && row.id in cloudSaves,
                 hidden = row.id in hidden,
+                updateAvailable = isInstalled && row.id in updates,
             )
         }
         .sortedWith(compareBy<MinimalEntry, String>(String.CASE_INSENSITIVE_ORDER) { it.name }.thenBy { it.appId })

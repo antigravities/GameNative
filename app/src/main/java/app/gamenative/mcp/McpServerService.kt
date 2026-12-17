@@ -33,12 +33,15 @@ import io.ktor.server.request.httpMethod
 import io.ktor.server.request.path
 import io.ktor.server.request.userAgent
 import io.ktor.server.response.respondText
+import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
 import io.ktor.server.sse.SSE
+import io.ktor.server.sse.sse
 import io.ktor.server.websocket.WebSockets
 import io.ktor.server.websocket.webSocket
+import io.modelcontextprotocol.kotlin.sdk.server.SseServerTransport
 import io.modelcontextprotocol.kotlin.sdk.server.WebSocketMcpServerTransport
-import io.modelcontextprotocol.kotlin.sdk.server.mcp
+import java.util.concurrent.ConcurrentHashMap
 import io.modelcontextprotocol.kotlin.sdk.shared.MCP_SUBPROTOCOL
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
@@ -134,7 +137,9 @@ class McpServerService : Service() {
 
     private fun startServer(port: Int) {
         val appContext = applicationContext
-        val engine = embeddedServer(CIO, port = port, host = "0.0.0.0") {
+        // Open SSE sessions by id, for routing the client's POSTs to the right one.
+        val sseSessions = ConcurrentHashMap<String, SseServerTransport>()
+        val engine =embeddedServer(CIO, port = port, host = "0.0.0.0") {
             install(SSE)
             install(WebSockets)
 
@@ -163,7 +168,34 @@ class McpServerService : Service() {
             }
 
             routing {
-                mcp(SSE_PATH) { GameNativeMcpServer.create(appContext) }
+                // Not the SDK's mcp(path): in 0.8.4 its route(path) { mcp(block) } binds the inner
+                // call to the outer Routing, so the handlers land on "/" (which the gate rejects)
+                // and /sse 404s. Same behaviour as its mcpSseEndpoint / mcpPostEndpoint, on /sse.
+                sse(SSE_PATH) {
+                    val transport = SseServerTransport(SSE_PATH, this)
+                    sseSessions[transport.sessionId] = transport
+                    try {
+                        val server = GameNativeMcpServer.create(appContext)
+                        server.onClose { sseSessions.remove(transport.sessionId) }
+                        server.createSession(transport)
+                        awaitCancellation()
+                    } finally {
+                        sseSessions.remove(transport.sessionId)
+                    }
+                }
+                post(SSE_PATH) {
+                    val sessionId = call.request.queryParameters["sessionId"]
+                    if (sessionId == null) {
+                        call.respondText("sessionId query parameter is not provided", status = HttpStatusCode.BadRequest)
+                        return@post
+                    }
+                    val transport = sseSessions[sessionId]
+                    if (transport == null) {
+                        call.respondText("Session not found", status = HttpStatusCode.NotFound)
+                        return@post
+                    }
+                    transport.handlePostMessage(call)
+                }
                 // Not the SDK's mcpWebSocket(): its route doesn't select the "mcp" subprotocol in
                 // the handshake response (although its transport requires the client to offer
                 // it), so spec-following clients drop the connection. protocol = … makes Ktor
