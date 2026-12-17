@@ -47,6 +47,21 @@ class MinimalLibraryModelTest {
         assertTrue(old.installed)
     }
 
+    @Test fun updateFlagOnlyForInstalledGames() {
+        val c = buildMinimalLibrary(
+            listOf(row(1, "A"), row(2, "B"), row(3, "C")),
+            setOf(1, 2, 3),
+            installed = setOf(1, 2),
+            downloading = emptyMap(),
+            updates = setOf(1, 3),
+        )
+        val byId = c.entries.associateBy { it.appId }
+        assertTrue(byId.getValue(1).updateAvailable)
+        assertEquals(false, byId.getValue(2).updateAvailable)
+        // Not installed: nothing to update, even if listed.
+        assertEquals(false, byId.getValue(3).updateAvailable)
+    }
+
     @Test fun notInstalledOutsideCollectionHidden() {
         val c = buildMinimalLibrary(listOf(row(1, "A"), row(9, "Old")), setOf(1), emptySet(), emptyMap())
         assertEquals(listOf(1), c.entries.map { it.appId })
