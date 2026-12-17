@@ -15,6 +15,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlin.math.roundToInt
 import app.gamenative.data.DownloadInfo
+import app.gamenative.service.download.SteamDownloadMode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.update
@@ -87,10 +88,18 @@ class MinimalLibraryViewModel @Inject constructor(
         DownloadState(progress, paused, starting.keys)
     }
 
+    /** Installed games whose cached app info lists a newer build than the one on disk. */
+    private val updateIds = MutableStateFlow<Set<Int>>(emptySet())
+
+    private data class InstalledFlags(val archived: Set<Int>, val cloud: Set<Int>, val updates: Set<Int>)
+
+    private val installedFlags = combine(archivedIds, cloudIds, updateIds) { archived, cloud, updates ->
+        InstalledFlags(archived, cloud, updates)
+    }
+
     private data class DiskState(
         val storage: Map<Int, GameStorage>,
-        val archived: Set<Int>,
-        val cloud: Set<Int>,
+        val flags: InstalledFlags,
         val hidden: Set<Int>,
         val revealed: Boolean,
     )
@@ -98,11 +107,10 @@ class MinimalLibraryViewModel @Inject constructor(
     // Hidden games ride along here too, so the outer combine stays at 5 flows.
     private val diskState = combine(
         storage,
-        archivedIds,
-        cloudIds,
+        installedFlags,
         MinimalHiddenGames.hiddenIds,
         MinimalHiddenGames.revealed,
-    ) { where, archived, cloud, hidden, revealed -> DiskState(where, archived, cloud, hidden, revealed) }
+    ) { where, flags, hidden, revealed -> DiskState(where, flags, hidden, revealed) }
 
     val state: StateFlow<MinimalLibraryContent> = combine(
         rows,
@@ -112,9 +120,10 @@ class MinimalLibraryViewModel @Inject constructor(
         diskState,
     ) { r, collection, installed, dl, disk ->
         buildMinimalLibrary(
-            r, collection, installed, dl.progress, dl.paused, dl.starting, disk.storage, disk.archived, disk.cloud,
+            r, collection, installed, dl.progress, dl.paused, dl.starting, disk.storage, disk.flags.archived, disk.flags.cloud,
             hidden = disk.hidden,
             revealed = disk.revealed,
+            updates = disk.flags.updates,
         )
     }
         .flowOn(Dispatchers.Default)
@@ -154,6 +163,10 @@ class MinimalLibraryViewModel @Inject constructor(
             storage.value = disk.storage
             archivedIds.value = disk.archived
             cloudIds.value = disk.cloud
+            // Separate step, after install state is shown, so it can never hold that up.
+            updateIds.value = withContext(Dispatchers.IO) {
+                disk.installed.filterTo(HashSet()) { isUpdatePendingCached(it) }
+            }
         }
     }
 
@@ -164,6 +177,37 @@ class MinimalLibraryViewModel @Inject constructor(
         val archived: Set<Int>,
         val cloud: Set<Int>,
     )
+
+    /** Cached app info + local manifests only; no network. */
+    private fun isUpdatePendingCached(gameId: Int): Boolean = try {
+        // A download in progress is already updating (or installing); no badge for it.
+        if (SteamService.getAppDownloadInfo(gameId)?.isActive() == true) {
+            false
+        } else {
+            SteamService.isUpdatePendingLocal(gameId, SteamService.getInstalledApp(gameId)?.branch ?: "public")
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Timber.w(e, "Minimal: update check for $gameId failed")
+        false
+    }
+
+    /**
+     * Fetches fresh app info for [ids] from Steam, then re-checks them. Returns the ids with an
+     * update, or null when the fetch failed (e.g. offline).
+     */
+    suspend fun checkUpdates(ids: List<Int>): List<Int>? {
+        if (!SteamService.refreshAppInfoNow(ids)) return null
+        val found = withContext(Dispatchers.IO) { ids.filter { isUpdatePendingCached(it) } }
+        updateIds.update { (it - ids.toSet()) + found }
+        return found
+    }
+
+    /** Download the current build of an installed game (keeps its branch and DLC). */
+    fun update(gameId: Int) = startDownload(gameId) {
+        withContext(Dispatchers.IO) { SteamService.downloadApp(gameId, SteamDownloadMode.UPDATE) }
+    }
 
     /** Last launch time per app id ("STEAM_123" -> epoch ms), for the storage screen's archive menu. */
     suspend fun playHistory(): Map<String, Long> = withContext(Dispatchers.IO) {
