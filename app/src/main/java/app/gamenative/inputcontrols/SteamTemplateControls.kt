@@ -47,7 +47,7 @@ object SteamTemplateControls {
     private val RIGHT_RIGHT = stick(MotionEvent.AXIS_Z, 1)
 
     /** The Retroid Pocket Classic has a dpad but no sticks, same model match as its game fixes. */
-    private fun isRetroidPocketClassic(): Boolean =
+    fun dpadFollowsLeftStick(): Boolean =
         android.os.Build.MODEL.orEmpty().lowercase().filter { it.isLetterOrDigit() }.contains("retroidpocketclassic")
 
     private val LEFT_STICK_TO_DPAD = mapOf(
@@ -60,7 +60,7 @@ object SteamTemplateControls {
     /** [presetBindings], with the dpad doing what the left stick does on devices that have no sticks. */
     private fun bindingsFor(preset: Preset): Map<Int, Binding> {
         val bindings = presetBindings(preset)
-        if (!isRetroidPocketClassic()) return bindings
+        if (!dpadFollowsLeftStick()) return bindings
         return bindings + LEFT_STICK_TO_DPAD.mapNotNull { (stick, dpad) -> bindings[stick]?.let { dpad to it } }
     }
 
