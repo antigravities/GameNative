@@ -5,6 +5,7 @@ import app.gamenative.BuildConfig
 import app.gamenative.mcp.tools.registerComponentTools
 import app.gamenative.mcp.tools.registerConfigTools
 import app.gamenative.mcp.tools.registerContainerFileTools
+import app.gamenative.mcp.tools.registerDeviceTools
 import app.gamenative.mcp.tools.registerGameTools
 import app.gamenative.mcp.tools.registerInputTools
 import app.gamenative.mcp.tools.registerLaunchTools
@@ -36,6 +37,7 @@ object GameNativeMcpServer {
     ) {
         registerGameTools(context)
         registerComponentTools(context)
+        registerDeviceTools(context)
         registerLogTools(context)
         registerContainerFileTools(context)
         registerLaunchTools(context)
