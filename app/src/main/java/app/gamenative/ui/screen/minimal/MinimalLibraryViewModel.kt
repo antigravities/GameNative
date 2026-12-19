@@ -6,6 +6,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.gamenative.PluviaApp
+import app.gamenative.PrefManager
 import app.gamenative.data.MinimalCollectionSelection
 import app.gamenative.db.dao.LibraryPlayHistoryDao
 import app.gamenative.db.dao.SteamAppDao
@@ -25,6 +26,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -97,20 +100,44 @@ class MinimalLibraryViewModel @Inject constructor(
         InstalledFlags(archived, cloud, updates)
     }
 
+    private val _sortByLastPlayed = MutableStateFlow(PrefManager.minimalSortByLastPlayed)
+
+    /** Library sorted by last played (newest first) instead of A–Z. Persisted. */
+    val sortByLastPlayed: StateFlow<Boolean> = _sortByLastPlayed.asStateFlow()
+
+    fun setSortByLastPlayed(on: Boolean) {
+        _sortByLastPlayed.value = on
+        PrefManager.minimalSortByLastPlayed = on
+    }
+
+    /** Steam appId -> last launch time, from the play history ("STEAM_123" keys). */
+    private val lastPlayed = playHistoryDao.getAll().map { history ->
+        history.mapNotNull { h ->
+            h.appId.removePrefix(STEAM_PREFIX).takeIf { h.appId.startsWith(STEAM_PREFIX) }
+                ?.toIntOrNull()?.let { it to h.lastPlayed }
+        }.toMap()
+    }
+
+    private data class SortState(val lastPlayed: Map<Int, Long>, val byLastPlayed: Boolean)
+
+    private val sortState = combine(lastPlayed, _sortByLastPlayed) { played, on -> SortState(played, on) }
+
     private data class DiskState(
         val storage: Map<Int, GameStorage>,
         val flags: InstalledFlags,
         val hidden: Set<Int>,
         val revealed: Boolean,
+        val sort: SortState,
     )
 
-    // Hidden games ride along here too, so the outer combine stays at 5 flows.
+    // Hidden games and the sort order ride along here too, so the outer combine stays at 5 flows.
     private val diskState = combine(
         storage,
         installedFlags,
         MinimalHiddenGames.hiddenIds,
         MinimalHiddenGames.revealed,
-    ) { where, flags, hidden, revealed -> DiskState(where, flags, hidden, revealed) }
+        sortState,
+    ) { where, flags, hidden, revealed, sort -> DiskState(where, flags, hidden, revealed, sort) }
 
     val state: StateFlow<MinimalLibraryContent> = combine(
         rows,
@@ -124,6 +151,8 @@ class MinimalLibraryViewModel @Inject constructor(
             hidden = disk.hidden,
             revealed = disk.revealed,
             updates = disk.flags.updates,
+            lastPlayed = disk.sort.lastPlayed,
+            sortByLastPlayed = disk.sort.byLastPlayed,
         )
     }
         .flowOn(Dispatchers.Default)
@@ -301,6 +330,7 @@ class MinimalLibraryViewModel @Inject constructor(
 
     private companion object {
         const val STARTING_TIMEOUT_MS = 60_000L
+        const val STEAM_PREFIX = "STEAM_"
     }
 
     override fun onCleared() {

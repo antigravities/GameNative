@@ -1184,6 +1184,12 @@ object PrefManager {
         get() = getPref(MINIMAL_SHOW_BOX_ART, true)
         set(value) { setPref(MINIMAL_SHOW_BOX_ART, value) }
 
+    // modernMinimal: sort the library by last played (newest first) instead of A–Z.
+    private val MINIMAL_SORT_LAST_PLAYED = booleanPreferencesKey("minimal_sort_last_played")
+    var minimalSortByLastPlayed: Boolean
+        get() = getPref(MINIMAL_SORT_LAST_PLAYED, false)
+        set(value) { setPref(MINIMAL_SORT_LAST_PLAYED, value) }
+
     private val LIBRARY_STEAM_COLLECTIONS_SKIPPED_DYNAMIC =booleanPreferencesKey("library_steam_collections_skipped_dynamic")
     var librarySteamCollectionsSkippedDynamic: Boolean
         get() = getPref(LIBRARY_STEAM_COLLECTIONS_SKIPPED_DYNAMIC, false)

@@ -131,4 +131,17 @@ class MinimalLibraryModelTest {
         // Not installed: nothing to launch, so nothing to restore.
         assertEquals(false, c.entries.single { it.appId == 2 }.archived)
     }
+
+    @Test fun lastPlayedSortPutsPlayedFirstNewestFirstThenAlphabetical() {
+        val rows = listOf(row(1, "Delta"), row(2, "alpha"), row(3, "Charlie"), row(4, "Bravo"))
+        val played = mapOf(3 to 100L, 4 to 200L)
+        val c = buildMinimalLibrary(rows, setOf(1, 2, 3, 4), emptySet(), emptyMap(), lastPlayed = played, sortByLastPlayed = true)
+        assertEquals(listOf("Bravo", "Charlie", "alpha", "Delta"), c.entries.map { it.name })
+    }
+
+    @Test fun lastPlayedIgnoredUnlessSortEnabled() {
+        val rows = listOf(row(1, "B"), row(2, "A"))
+        val c = buildMinimalLibrary(rows, setOf(1, 2), emptySet(), emptyMap(), lastPlayed = mapOf(1 to 100L))
+        assertEquals(listOf("A", "B"), c.entries.map { it.name })
+    }
 }

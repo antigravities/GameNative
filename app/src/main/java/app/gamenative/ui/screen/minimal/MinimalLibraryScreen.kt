@@ -195,6 +195,7 @@ fun MinimalLibraryScreen(
 
     var overlay by remember { mutableStateOf<Overlay?>(null) }
     var showArt by remember { mutableStateOf(PrefManager.minimalShowBoxArt) }
+    val sortByLastPlayed by viewModel.sortByLastPlayed.collectAsStateWithLifecycle()
     // A move can take a while on a slow card; don't let the screen sleep in the middle of it.
     KeepScreenOnWhile(overlay is Overlay.Moving)
 
@@ -853,6 +854,10 @@ fun MinimalLibraryScreen(
                         overlay = null
                         showArt = !showArt
                         PrefManager.minimalShowBoxArt = showArt
+                    })
+                    add((if (sortByLastPlayed) "Sort: Last played" else "Sort: A–Z") to {
+                        overlay = null
+                        viewModel.setSortByLastPlayed(!sortByLastPlayed)
                     })
                     add("Steam status: ${personaLabel(PrefManager.personaState)}" to {
                         overlay = Overlay.Status
