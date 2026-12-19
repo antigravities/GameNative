@@ -502,8 +502,9 @@ fun MinimalLibraryScreen(
     /**
      * Downloads the developer's Steam Input layout for [entry] (the one Steam Deck players get),
      * whether or not Steam Input is on, and says what happened. The layout is only used with
-     * Steam Input on, so when the game has a layout it turns Steam Input on for the container
-     * and says so.
+     * Steam Input on, so when the game has its own layout it turns Steam Input on for the container
+     * and says so. A stock template is left alone: those are the real client's generic
+     * keyboard/mouse emulation, which the Steam emulator can't do, so Steam Input wouldn't help.
      */
     fun fetchControllerConfig(entry: MinimalEntry) {
         overlay = Overlay.Busy("Getting the controller config for ${entry.name}…")
@@ -511,8 +512,7 @@ fun MinimalLibraryScreen(
             val (result, turnedOn) = withContext(Dispatchers.IO) {
                 val r = SteamService.downloadSteamControllerConfig(entry.appId)
                 val hasLayout = r is ControllerConfigFetch.Downloaded ||
-                    r is ControllerConfigFetch.OwnManifest ||
-                    r is ControllerConfigFetch.StockTemplate
+                    r is ControllerConfigFetch.OwnManifest
                 val appId = steamAppId(entry.appId)
                 var enabled = false
                 if (hasLayout && ContainerUtils.hasContainer(context, appId)) {
@@ -534,7 +534,7 @@ fun MinimalLibraryScreen(
                     ControllerConfigFetch.OwnManifest ->
                         "${entry.name} ships its own controller config, nothing to download$onNote"
                     is ControllerConfigFetch.StockTemplate ->
-                        "${entry.name} uses one of Steam's built-in controller templates, nothing to download$onNote"
+                        "${entry.name} only has one of Steam's generic templates. Set up buttons in Edit Physical Controller instead"
                     ControllerConfigFetch.NoPublishedConfig ->
                         "${entry.name} doesn't have an official controller config"
                     is ControllerConfigFetch.Failed ->
