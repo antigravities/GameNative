@@ -21,13 +21,18 @@ import io.modelcontextprotocol.kotlin.sdk.types.ServerCapabilities
  * and `tools/list` itself. Tool groups live in `mcp/tools/` and are registered here.
  */
 object GameNativeMcpServer {
-    fun create(context: Context): Server = Server(
+    /**
+     * [issuedToken]: the client token issued when this connection was approved (see
+     * [McpClientTokens]); the initialize result's instructions tell the client to keep using it.
+     */
+    fun create(context: Context, issuedToken: String? = null): Server = Server(
         serverInfo = Implementation(name = "GameNative", version = BuildConfig.VERSION_NAME),
         options = ServerOptions(
             capabilities = ServerCapabilities(
                 tools = ServerCapabilities.Tools(listChanged = false),
             ),
         ),
+        instructionsProvider = issuedToken?.let { token -> { tokenInstructions(token) } },
     ) {
         registerGameTools(context)
         registerComponentTools(context)
@@ -39,4 +44,10 @@ object GameNativeMcpServer {
         registerScreenshotTools(context)
         registerInputTools(context)
     }
+
+    internal fun tokenInstructions(token: String): String =
+        "This connection was approved on the device. To reconnect later without approval, send the header " +
+            "`Authorization: Bearer $token` on new connections (POST /mcp initialize, GET /sse, or the /ws " +
+            "upgrade request). It is also in this response's GameNative-Client-Token header. The token is " +
+            "shown only once; save it. It stays valid until it is cleared in GameNative's settings."
 }

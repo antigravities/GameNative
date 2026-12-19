@@ -20,6 +20,7 @@ import app.gamenative.R
 import app.gamenative.service.NotificationActionReceiver
 import app.gamenative.ui.util.SnackbarManager
 import app.gamenative.utils.LocaleHelper
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCallPipeline
@@ -33,6 +34,11 @@ import io.ktor.server.request.httpMethod
 import io.ktor.server.request.path
 import io.ktor.server.request.userAgent
 import io.ktor.server.response.respondText
+import io.ktor.server.response.ApplicationSendPipeline
+import io.ktor.server.response.header
+import io.ktor.server.routing.delete
+import io.ktor.util.AttributeKey
+import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
 import io.ktor.server.sse.SSE
@@ -40,6 +46,7 @@ import io.ktor.server.sse.sse
 import io.ktor.server.websocket.WebSockets
 import io.ktor.server.websocket.webSocket
 import io.modelcontextprotocol.kotlin.sdk.server.SseServerTransport
+import io.modelcontextprotocol.kotlin.sdk.server.StreamableHttpServerTransport
 import io.modelcontextprotocol.kotlin.sdk.server.WebSocketMcpServerTransport
 import java.util.concurrent.ConcurrentHashMap
 import io.modelcontextprotocol.kotlin.sdk.shared.MCP_SUBPROTOCOL
@@ -60,9 +67,12 @@ import timber.log.Timber
 
 /**
  * Foreground service hosting the MCP server on the LAN (`0.0.0.0:<port>`):
+ *  - Streamable HTTP at `/mcp` (POST without `mcp-session-id` initializes; later requests carry it)
  *  - SSE at `/sse` (GET opens the stream, POST `/sse?sessionId=…` carries client messages)
  *  - WebSocket at `/ws`
- * Every new SSE stream / WebSocket must be approved on the device ([McpApprovals]).
+ * Every new session (POST /mcp initialize, SSE stream, WebSocket) must be approved on the device
+ * ([McpApprovals]), unless it sends `Authorization: Bearer <token>` with a token issued at an earlier
+ * approval ([McpClientTokens]; returned in the GameNative-Client-Token header and the initialize instructions).
  * The service stops itself at the expiry passed to [enable] (24h after the user turns it on).
  */
 class McpServerService : Service() {
@@ -139,17 +149,27 @@ class McpServerService : Service() {
         val appContext = applicationContext
         // Open SSE sessions by id, for routing the client's POSTs to the right one.
         val sseSessions = ConcurrentHashMap<String, SseServerTransport>()
+        // Open Streamable HTTP (/mcp) sessions by their mcp-session-id. They die with the engine.
+        val httpSessions = ConcurrentHashMap<String, HttpSession>()
         val engine =embeddedServer(CIO, port = port, host = "0.0.0.0") {
             install(SSE)
             install(WebSockets)
 
+            // /mcp's transport responds with JSON-RPC objects and null bodies and expects
+            // ContentNegotiation to render them; without this Ktor answers an empty 406.
+            sendPipeline.intercept(ApplicationSendPipeline.Transform) { body ->
+                mcpResponseContent(body)?.let { proceedWith(it) }
+            }
+
             // Runs before routing. Only exact canonical paths get through (see McpRequestGate):
             // anything else is a 404 here, so the router can never resolve a different spelling
-            // (//ws, /%77s) to a handler the gate didn't check. New sessions (GET /sse, /ws) need
-            // the user's approval; POST /sse?sessionId=… only reaches an already-approved session.
+            // (//ws, /%77s) to a handler the gate didn't check. New sessions (POST /mcp without a
+            // session id, GET /sse, /ws) need the user's approval; POST /sse?sessionId=… and /mcp
+            // requests with mcp-session-id only reach an already-approved session.
             intercept(ApplicationCallPipeline.Plugins) {
                 val path = call.request.path()
-                when (McpRequestGate.decide(path, call.request.httpMethod)) {
+                val hasSessionHeader = call.request.headers.contains(MCP_SESSION_HEADER)
+                when (McpRequestGate.decide(path, call.request.httpMethod, hasSessionHeader)) {
                     McpRequestGate.Decision.PASS -> return@intercept
                     McpRequestGate.Decision.REJECT -> {
                         Timber.tag(TAG).d("Rejected non-canonical request %s %s", call.request.httpMethod.value, path.take(200))
@@ -160,11 +180,23 @@ class McpServerService : Service() {
                     McpRequestGate.Decision.PROMPT -> Unit
                 }
                 val remote = call.request.origin.remoteAddress
-                val allowed = McpApprovals.awaitConnection(appContext, remote, call.request.userAgent())
+                // A client approved before presents its token and skips the prompt.
+                if (McpClientTokens.isValid(bearerToken(call.request.headers[HttpHeaders.Authorization]))) {
+                    Timber.tag(TAG).i("Connection from %s authorized by client token", remote)
+                    return@intercept
+                }
+                val userAgent = call.request.userAgent()
+                val allowed = McpApprovals.awaitConnection(appContext, remote, userAgent)
                 if (!allowed) {
                     call.respondText("Connection denied on the device", status = HttpStatusCode.Forbidden)
                     finish()
+                    return@intercept
                 }
+                // Approved: issue a long-lived token, in a header and (via the session) in the
+                // initialize result's instructions, so the client can skip approval next time.
+                val token = McpClientTokens.issue("${userAgent?.takeIf { it.isNotBlank() } ?: "unknown client"} @ $remote")
+                call.response.headers.append(CLIENT_TOKEN_HEADER, token, safeOnly = false)
+                call.attributes.put(IssuedTokenKey, token)
             }
 
             routing {
@@ -175,7 +207,7 @@ class McpServerService : Service() {
                     val transport = SseServerTransport(SSE_PATH, this)
                     sseSessions[transport.sessionId] = transport
                     try {
-                        val server = GameNativeMcpServer.create(appContext)
+                        val server = GameNativeMcpServer.create(appContext, call.attributes.getOrNull(IssuedTokenKey))
                         server.onClose { sseSessions.remove(transport.sessionId) }
                         server.createSession(transport)
                         awaitCancellation()
@@ -196,12 +228,57 @@ class McpServerService : Service() {
                     }
                     transport.handlePostMessage(call)
                 }
+                // Streamable HTTP, JSON responses only (like the SDK's mcpStreamableHttp, whose
+                // route is fixed at the application level). A POST without a session id opens a
+                // session (approved by the gate); everything else must name an existing one.
+                post(MCP_PATH) {
+                    val existing = call.request.headers[MCP_SESSION_HEADER]
+                    if (existing != null) {
+                        val session = httpSessions[existing]
+                        if (session == null) {
+                            call.respondText("Session not found", status = HttpStatusCode.NotFound)
+                            return@post
+                        }
+                        session.transport.handleRequest(null, call)
+                        return@post
+                    }
+                    val transport = StreamableHttpServerTransport(enableJsonResponse = true)
+                    transport.setOnSessionInitialized { id -> httpSessions[id] = HttpSession(transport, System.nanoTime()) }
+                    transport.setOnSessionClosed { id -> httpSessions.remove(id) }
+                    val server = GameNativeMcpServer.create(appContext, call.attributes.getOrNull(IssuedTokenKey))
+                    server.onClose { transport.sessionId?.let(httpSessions::remove) }
+                    server.createSession(transport)
+                    transport.handleRequest(null, call)
+                    if (transport.sessionId == null) {
+                        // Not an initialize (or rejected): nothing will ever reach this session.
+                        withContext(NonCancellable) { runCatching { transport.close() } }
+                        return@post
+                    }
+                    evictOldHttpSessions(httpSessions)
+                }
+                delete(MCP_PATH) {
+                    val id = call.request.headers[MCP_SESSION_HEADER]
+                    val session = id?.let { httpSessions[it] }
+                    if (session == null) {
+                        call.respondText(
+                            if (id == null) "Mcp-Session-Id header is required" else "Session not found",
+                            status = if (id == null) HttpStatusCode.BadRequest else HttpStatusCode.NotFound,
+                        )
+                        return@delete
+                    }
+                    session.transport.handleRequest(null, call)
+                }
+                // No standalone server-to-client stream (the server only answers requests).
+                get(MCP_PATH) {
+                    call.response.header(HttpHeaders.Allow, "POST, DELETE")
+                    call.respondText("Method not allowed", status = HttpStatusCode.MethodNotAllowed)
+                }
                 // Not the SDK's mcpWebSocket(): its route doesn't select the "mcp" subprotocol in
                 // the handshake response (although its transport requires the client to offer
                 // it), so spec-following clients drop the connection. protocol = … makes Ktor
                 // echo Sec-WebSocket-Protocol: mcp. Body mirrors the SDK's mcpWebSocketEndpoint.
                 webSocket(WS_PATH, protocol = MCP_SUBPROTOCOL) {
-                    val session = GameNativeMcpServer.create(appContext)
+                    val session = GameNativeMcpServer.create(appContext, call.attributes.getOrNull(IssuedTokenKey))
                         .createSession(WebSocketMcpServerTransport(this))
                     try {
                         awaitCancellation()
@@ -224,6 +301,22 @@ class McpServerService : Service() {
         }
     }
 
+    /** A /mcp session; [openedAt] (nanoTime) picks the oldest to close past the cap. */
+    private class HttpSession(val transport: StreamableHttpServerTransport, val openedAt: Long)
+
+    /**
+     * Streamable HTTP has no connection whose drop ends a session, so a client that crashes
+     * leaves its session open. Keep at most [MAX_HTTP_SESSIONS], closing the oldest.
+     */
+    private suspend fun evictOldHttpSessions(sessions: ConcurrentHashMap<String, HttpSession>) {
+        while (sessions.size > MAX_HTTP_SESSIONS) {
+            val (id, oldest) = sessions.entries.minByOrNull { it.value.openedAt }?.toPair() ?: return
+            if (sessions.remove(id) == null) continue
+            Timber.tag(TAG).i("Closing oldest /mcp session (over $MAX_HTTP_SESSIONS open)")
+            withContext(NonCancellable) { runCatching { oldest.transport.close() } }
+        }
+    }
+
     private fun shutdown() {
         expiryJob?.cancel()
         runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
@@ -232,7 +325,7 @@ class McpServerService : Service() {
 
     private fun ongoingNotification(port: Int, until: Long): Notification {
         val context = text()
-        val address = lanAddress()?.let { "http://$it:$port$SSE_PATH" }
+        val address = lanAddress()?.let { "http://$it:$port$MCP_PATH" }
             ?: context.getString(R.string.mcp_server_no_network, port)
         val content = context.getString(
             R.string.mcp_server_notification_text,
@@ -267,6 +360,20 @@ class McpServerService : Service() {
         const val CHANNEL_ID = "mcp_server"
         const val ACTION_STOP = "app.gamenative.MCP_SERVER_STOP"
         const val SSE_PATH = "/sse"
+        const val MCP_PATH = "/mcp"
+        private const val MCP_SESSION_HEADER = "mcp-session-id"
+        const val CLIENT_TOKEN_HEADER = "GameNative-Client-Token"
+
+        /** The token issued when this call's connection was approved, for the session's instructions. */
+        private val IssuedTokenKey = AttributeKey<String>("mcpIssuedToken")
+
+        /** The token from an `Authorization: Bearer …` header, or null. */
+        internal fun bearerToken(authorization: String?): String? {
+            val value = authorization?.trim() ?: return null
+            if (!value.startsWith("Bearer ", ignoreCase = true)) return null
+            return value.substring(7).trim().takeIf { it.isNotEmpty() }
+        }
+        private const val MAX_HTTP_SESSIONS = 16
         const val WS_PATH = "/ws"
         const val ENABLE_DURATION_MS = 24 * 60 * 60 * 1000L
 

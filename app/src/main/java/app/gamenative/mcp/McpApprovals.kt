@@ -18,8 +18,9 @@ import timber.log.Timber
 
 /**
  * Asks the user on the device, through a heads-up notification with Allow / Deny, to approve
- * something an MCP client wants: a new connection, or a change it wants to make. Nothing is
- * remembered between requests. No answer within [TIMEOUT_MS] counts as Deny.
+ * something an MCP client wants: a new connection, or a change it wants to make. Prompts themselves
+ * remember nothing; an approved connection is issued a client token ([McpClientTokens]) that lets
+ * that client connect again without asking. No answer within [TIMEOUT_MS] counts as Deny.
  */
 object McpApprovals {
     private const val TAG = "McpApprovals"

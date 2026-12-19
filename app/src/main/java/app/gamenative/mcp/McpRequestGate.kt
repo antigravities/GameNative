@@ -23,9 +23,16 @@ object McpRequestGate {
         PASS,
     }
 
-    fun decide(rawPath: String, method: HttpMethod): Decision = when (rawPath) {
+    /**
+     * [hasSessionHeader]: the request carries `mcp-session-id`, so on /mcp it can only reach a
+     * Streamable HTTP session that already exists (and was approved when it was opened).
+     */
+    fun decide(rawPath: String, method: HttpMethod, hasSessionHeader: Boolean = false): Decision = when (rawPath) {
         McpServerService.WS_PATH -> Decision.PROMPT
         McpServerService.SSE_PATH -> if (method == HttpMethod.Get) Decision.PROMPT else Decision.PASS
+        // Only a POST without a session id can open a session (initialize); GET/DELETE without
+        // one just get 405/400 from the route, without bothering the user.
+        McpServerService.MCP_PATH -> if (method == HttpMethod.Post && !hasSessionHeader) Decision.PROMPT else Decision.PASS
         else -> Decision.REJECT
     }
 }
