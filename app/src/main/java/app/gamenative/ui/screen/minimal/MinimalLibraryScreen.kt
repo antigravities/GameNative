@@ -545,9 +545,9 @@ fun MinimalLibraryScreen(
                         "${entry.name} ships its own controller config, nothing to download$onNote"
                     is ControllerConfigFetch.StockTemplate -> when {
                         applied == SteamTemplateControls.Preset.MOUSE ->
-                            "${entry.name} has no controller support, so the left stick now moves the mouse and A/B click. Change it in Edit Physical Controller"
+                            "${entry.name} has no controller support, so the ${if (SteamTemplateControls.dpadFollowsLeftStick()) "dpad and left stick now move" else "left stick now moves"} the mouse and A/B click. Change it in Edit Physical Controller"
                         applied == SteamTemplateControls.Preset.WASD ->
-                            "Set up Steam's keyboard and mouse template for ${entry.name}. Change it in Edit Physical Controller"
+                            "Set up Steam's keyboard and mouse template for ${entry.name}${if (SteamTemplateControls.dpadFollowsLeftStick()) ", with the dpad as WASD" else ""}. Change it in Edit Physical Controller"
                         applyFailed ->
                             "Couldn't set up controls for ${entry.name}. Launch it once, then try again"
                         else ->
