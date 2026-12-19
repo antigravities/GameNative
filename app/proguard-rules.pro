@@ -81,3 +81,8 @@
     native <methods>;
     public void throw_error(int);
 }
+
+# Ktor (MCP server): IntellijIdeaDebugDetector probes java.lang.management, which Android
+# lacks; Ktor catches the failure and reports "no debugger".
+-dontwarn java.lang.management.ManagementFactory
+-dontwarn java.lang.management.RuntimeMXBean

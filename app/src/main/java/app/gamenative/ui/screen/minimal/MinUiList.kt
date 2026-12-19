@@ -1,5 +1,6 @@
 package app.gamenative.ui.screen.minimal
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -104,6 +105,7 @@ fun <T> MinUiList(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MinUiRow(
     text: String,
