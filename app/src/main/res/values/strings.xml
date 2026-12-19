@@ -1526,8 +1526,17 @@
 
     <!-- MCP server -->
     <string name="settings_debug_mcp_server_title">MCP server</string>
-    <string name="settings_debug_mcp_server_off">Lets MCP clients on your network connect to GameNative. Each connection must be approved here. Turns off automatically after 24 hours.</string>
-    <string name="settings_debug_mcp_server_on">Running at %1$s (SSE) and %2$s (WebSocket). Turns off at %3$s.</string>
+    <string name="settings_debug_mcp_server_off">Lets MCP clients on your network connect to GameNative. Each new client must be approved here; approved clients get a token to reconnect without asking. Turns off automatically after 24 hours.</string>
+    <string name="settings_debug_mcp_server_on">Running at %1$s (HTTP), %2$s (SSE) and %3$s (WebSocket). Turns off at %4$s.</string>
+    <string name="settings_debug_mcp_tokens_title">MCP client tokens</string>
+    <string name="settings_debug_mcp_tokens_none">No saved clients. Approving a connection saves that client so it can reconnect without asking.</string>
+    <plurals name="settings_debug_mcp_tokens_count">
+        <item quantity="one">%d approved client can connect without asking. Tap to clear.</item>
+        <item quantity="other">%d approved clients can connect without asking. Tap to clear.</item>
+    </plurals>
+    <string name="settings_debug_mcp_tokens_clear_title">Clear all MCP client tokens?</string>
+    <string name="settings_debug_mcp_tokens_clear_text">Every client will need to be approved on the device again. Connections that are already open stay open.</string>
+    <string name="settings_debug_mcp_tokens_clear_confirm">Clear</string>
     <string name="mcp_server_channel_name">MCP server</string>
     <string name="mcp_server_notification_title">MCP server running</string>
     <string name="mcp_server_notification_text">%1$s · turns off at %2$s</string>

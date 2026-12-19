@@ -5,7 +5,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.res.pluralStringResource
+import app.gamenative.mcp.McpClientTokens
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -237,6 +241,7 @@ fun SettingsGroupDebug() {
                         val host = McpServerService.lanAddress() ?: "<device-ip>"
                         stringResource(
                             R.string.settings_debug_mcp_server_on,
+                            "http://$host:$port${McpServerService.MCP_PATH}",
                             "http://$host:$port${McpServerService.SSE_PATH}",
                             "ws://$host:$port${McpServerService.WS_PATH}",
                             DateFormat.getTimeFormat(context).format(Date(mcpRunningUntil)),
@@ -252,6 +257,44 @@ fun SettingsGroupDebug() {
                 }
             },
         )
+        // Approved MCP clients keep a token that skips the connection prompt; this forgets them all.
+        // Re-read when the server toggles, since approvals happen while it runs.
+        var mcpTokenCount by remember(mcpRunningUntil) { mutableStateOf(if (isPreview) 0 else McpClientTokens.count()) }
+        var showClearMcpTokens by remember { mutableStateOf(false) }
+        SettingsMenuLink(
+            colors = settingsTileColorsAlt(),
+            title = { Text(text = stringResource(R.string.settings_debug_mcp_tokens_title)) },
+            subtitle = {
+                Text(
+                    text = if (mcpTokenCount > 0) {
+                        pluralStringResource(R.plurals.settings_debug_mcp_tokens_count, mcpTokenCount, mcpTokenCount)
+                    } else {
+                        stringResource(R.string.settings_debug_mcp_tokens_none)
+                    },
+                )
+            },
+            onClick = {
+                mcpTokenCount = McpClientTokens.count()
+                if (mcpTokenCount > 0) showClearMcpTokens = true
+            },
+        )
+        if (showClearMcpTokens) {
+            AlertDialog(
+                onDismissRequest = { showClearMcpTokens = false },
+                title = { Text(stringResource(R.string.settings_debug_mcp_tokens_clear_title)) },
+                text = { Text(stringResource(R.string.settings_debug_mcp_tokens_clear_text)) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        McpClientTokens.clearAll()
+                        mcpTokenCount = 0
+                        showClearMcpTokens = false
+                    }) { Text(stringResource(R.string.settings_debug_mcp_tokens_clear_confirm)) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showClearMcpTokens = false }) { Text(stringResource(R.string.cancel)) }
+                },
+            )
+        }
         SettingsMenuLink(
             colors = settingsTileColors(),
             title = { Text(text = stringResource(R.string.settings_debug_view_crash_title)) },
