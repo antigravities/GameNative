@@ -12,7 +12,7 @@ import app.gamenative.data.GameSource
 val STEAM_Fix_4157840: KeyedGameFix = KeyedDeviceOnlyFix(
     gameSource = GameSource.STEAM,
     gameId = "4157840",
-    modelSubstring = "Pocket Classic",
+    modelSubstring = "Retroid Pocket Classic",
     fix = InstallFileFix(
         relativePath = "shaders/starrynight.shader",
         content = "info {starrynight}\n" +
