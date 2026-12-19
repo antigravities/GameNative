@@ -49,6 +49,7 @@ import `in`.dragonbra.javasteam.enums.EPersonaState
 import app.gamenative.data.GameSource
 import app.gamenative.data.MinimalSyncProgress
 import app.gamenative.service.SteamService
+import app.gamenative.service.SteamService.Companion.ControllerConfigFetch
 import app.gamenative.ui.component.dialog.ContainerConfigDialog
 import app.gamenative.ui.screen.library.appscreen.BaseAppScreen
 import app.gamenative.ui.screen.library.appscreen.KnownConfigInstallState
@@ -497,6 +498,43 @@ fun MinimalLibraryScreen(
         return true
     }
 
+    /**
+     * Downloads the developer's Steam Input layout for [entry] (the one Steam Deck players get),
+     * whether or not Steam Input is on, and says what happened. The layout is only used with
+     * Steam Input on, so it says so when it's off.
+     */
+    fun fetchControllerConfig(entry: MinimalEntry) {
+        overlay = Overlay.Busy("Getting the controller config for ${entry.name}…")
+        scope.launch {
+            val (result, steamInputOn) = withContext(Dispatchers.IO) {
+                val r = SteamService.downloadSteamControllerConfig(entry.appId)
+                val appId = steamAppId(entry.appId)
+                val on = ContainerUtils.hasContainer(context, appId) &&
+                    app.gamenative.utils.SteamUtils.isSteamInputEnabled(
+                        ContainerUtils.getContainer(context, appId),
+                        entry.appId,
+                    )
+                r to on
+            }
+            overlay = null
+            val offNote = if (steamInputOn) "" else ". Turn on Use Steam Input to use it"
+            SnackbarManager.show(
+                when (result) {
+                    is ControllerConfigFetch.Downloaded ->
+                        "Got the official controller config for ${entry.name}$offNote"
+                    ControllerConfigFetch.OwnManifest ->
+                        "${entry.name} ships its own controller config, nothing to download$offNote"
+                    is ControllerConfigFetch.StockTemplate ->
+                        "${entry.name} uses one of Steam's built-in controller templates, nothing to download$offNote"
+                    ControllerConfigFetch.NoPublishedConfig ->
+                        "${entry.name} doesn't have an official controller config"
+                    is ControllerConfigFetch.Failed ->
+                        "Couldn't get the controller config for ${entry.name}: ${result.reason}"
+                },
+            )
+        }
+    }
+
     /** Fetches fresh app info for [entry], then offers the update or says it's current. */
     fun checkUpdate(entry: MinimalEntry) {
         if (!canCheckUpdates()) return
@@ -748,6 +786,7 @@ fun MinimalLibraryScreen(
                         if (!e.orphan) add("Known config, keep driver/Proton" to { useKnownConfig(e, keepRuntime = true) })
                         if (e.installed) add("Import config" to { importConfig(e) })
                         if (e.installed) add("Export config" to { exportConfig(e) })
+                        if (e.installed && !e.orphan) add("Get controller config" to { fetchControllerConfig(e) })
                         val idle = e.downloadPercent == null && !e.paused && !e.starting
                         if (e.installed && idle && !e.orphan) {
                             add((if (e.updateAvailable) "Update game" else "Check for update") to {
