@@ -66,7 +66,17 @@ fun buildMinimalLibrary(
     hidden: Set<Int> = emptySet(),
     revealed: Boolean = false,
     updates: Set<Int> = emptySet(),
+    /** appId -> last launch time (epoch ms); only used when [sortByLastPlayed]. */
+    lastPlayed: Map<Int, Long> = emptyMap(),
+    sortByLastPlayed: Boolean = false,
 ): MinimalLibraryContent {
+    val byName = compareBy<MinimalEntry, String>(String.CASE_INSENSITIVE_ORDER) { it.name }.thenBy { it.appId }
+    // Played games newest first, then never-played ones A–Z.
+    val order = if (sortByLastPlayed) {
+        compareByDescending<MinimalEntry> { lastPlayed[it.appId] ?: Long.MIN_VALUE }.then(byName)
+    } else {
+        byName
+    }
     val all = rows.asSequence()
         .filter { it.receivedPics && it.type in LAUNCHABLE_TYPES }
         .filter { it.dlcForAppId <= 0 || it.dlcForAppId == NO_PARENT }
@@ -89,7 +99,7 @@ fun buildMinimalLibrary(
                 updateAvailable = isInstalled && row.id in updates,
             )
         }
-        .sortedWith(compareBy<MinimalEntry, String>(String.CASE_INSENSITIVE_ORDER) { it.name }.thenBy { it.appId })
+        .sortedWith(order)
         .toList()
     val entries = if (revealed) all else all.filterNot { it.hidden }
 
