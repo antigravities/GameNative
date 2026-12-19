@@ -46,7 +46,25 @@ object SteamTemplateControls {
     private val RIGHT_LEFT = stick(MotionEvent.AXIS_Z, -1)
     private val RIGHT_RIGHT = stick(MotionEvent.AXIS_Z, 1)
 
-    private fun bindingsFor(preset: Preset): Map<Int, Binding> = when (preset) {
+    /** The Retroid Pocket Classic has a dpad but no sticks, same model match as its game fixes. */
+    private fun isRetroidPocketClassic(): Boolean =
+        android.os.Build.MODEL.orEmpty().lowercase().filter { it.isLetterOrDigit() }.contains("retroidpocketclassic")
+
+    private val LEFT_STICK_TO_DPAD = mapOf(
+        LEFT_UP to KeyEvent.KEYCODE_DPAD_UP,
+        LEFT_DOWN to KeyEvent.KEYCODE_DPAD_DOWN,
+        LEFT_LEFT to KeyEvent.KEYCODE_DPAD_LEFT,
+        LEFT_RIGHT to KeyEvent.KEYCODE_DPAD_RIGHT,
+    )
+
+    /** [presetBindings], with the dpad doing what the left stick does on devices that have no sticks. */
+    private fun bindingsFor(preset: Preset): Map<Int, Binding> {
+        val bindings = presetBindings(preset)
+        if (!isRetroidPocketClassic()) return bindings
+        return bindings + LEFT_STICK_TO_DPAD.mapNotNull { (stick, dpad) -> bindings[stick]?.let { dpad to it } }
+    }
+
+    private fun presetBindings(preset: Preset): Map<Int, Binding> = when (preset) {
         Preset.MOUSE -> mapOf(
             LEFT_UP to Binding.MOUSE_MOVE_UP,
             LEFT_DOWN to Binding.MOUSE_MOVE_DOWN,
