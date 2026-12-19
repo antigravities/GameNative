@@ -169,15 +169,35 @@ internal object PerfGpuClock {
     }?.takeIf { File(it).canRead() }
 
     /** The GPU's highest operating point in MHz. */
-    fun topMhz(curPath: String?): Int? {
+    fun topMhz(curPath: String?): Int? = availableMhz(curPath).maxOrNull()
+
+    /** The GPU's operating points in MHz, ascending; empty when the list isn't readable. */
+    fun availableMhz(curPath: String?): List<Int> {
         val list = when {
             curPath == null -> null
             curPath.startsWith(KGSL) && !curPath.contains("/devfreq/") -> "$KGSL/gpu_available_frequencies"
             else -> curPath.substringBeforeLast('/') + "/available_frequencies"
-        } ?: return null
+        } ?: return emptyList()
         return SystemMetricsSources.readFirstLine(list)?.trim()?.split(Regex("\\s+"))
-            ?.mapNotNull { it.toLongOrNull() }?.maxOrNull()?.let(::toMhz)
+            ?.mapNotNull { it.toLongOrNull() }?.map(::toMhz)?.distinct()?.sorted().orEmpty()
     }
+
+    /** The devfreq governor scaling the GPU, read next to a devfreq [curPath] or from kgsl's devfreq node. */
+    fun governor(curPath: String?): String? {
+        val path = when {
+            curPath == null -> null
+            curPath.endsWith("/cur_freq") -> curPath.removeSuffix("cur_freq") + "governor"
+            curPath.startsWith(KGSL) -> "$KGSL/devfreq/governor"
+            else -> null
+        } ?: return null
+        return SystemMetricsSources.readFirstLine(path)?.trim()?.ifEmpty { null }
+    }
+
+    /** [discoverCurPath], found once: the sysfs layout doesn't change while the app runs. */
+    val curPath: String? by lazy { runCatching { discoverCurPath() }.getOrNull() }
+
+    /** The GPU's current clock in MHz from [curPath], null where nothing readable reports it. */
+    fun currentMhz(): Int? = runCatching { readMhz(curPath) }.getOrNull()
 
     fun readMhz(path: String?): Int? = path?.let { SystemMetricsSources.readLongFromLine(it) }?.let(::toMhz)
 
