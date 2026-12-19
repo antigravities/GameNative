@@ -65,6 +65,7 @@ private fun JsonObjectBuilder.putSnapshot(s: MetricsSnapshot) {
     put("cpuUsagePercent", s.cpuUsagePercent)
     put("cpuUsageSource", s.cpuUsageSource.name)
     put("gpuUsagePercent", s.gpuUsagePercent)
+    put("gpuClockMhz", s.gpuClockMhz)
     put("cpuTempC", s.cpuTempC)
     put("gpuTempC", s.gpuTempC)
     put("thermalHeadroom", s.thermalHeadroom)
@@ -137,10 +138,11 @@ fun Server.registerPerfTools(context: Context) {
         name = "get_performance",
         title = "Get performance metrics",
         description = "While a game runs: the latest 500 ms metrics sample (fps, frame times, CPU/GPU " +
-            "load, temps, thermal headroom), the app's bottleneck verdict (cpu, gpu, thermal, capped, " +
+            "load, GPU clock in MHz, temps, thermal headroom), the app's bottleneck verdict (cpu, gpu, thermal, capped, " +
             "none, or cpu/gpu+thermal) and per-core CPU load. cores.singleCorePinned is true when the " +
             "busiest core is >= $PINNED_CORE_MIN% while the other cores' median is <= ${OTHER_CORES_IDLE_MAX.toInt()}%: " +
-            "usually one game thread saturating FEX/Box64. Pass since (epoch ms, 0 = whole session) " +
+            "usually one game thread saturating FEX/Box64. A gpuClockMhz under get_device_info's " +
+            "gpu.clock.topMhz while GPU load is high means the governor or a cap is holding the clock down. Pass since (epoch ms, 0 = whole session) " +
             "to also get the session's samples from then on (2 per second) and a summary. On the " +
             "minimal build the collector starts on the first call if it wasn't running; call again " +
             "after a few seconds.",

@@ -7,6 +7,7 @@ import app.gamenative.PluviaApp
 import app.gamenative.powercontrol.PowerBaselineScripts
 import app.gamenative.powercontrol.PowerManager
 import app.gamenative.powercontrol.autotuning.TunerThresholds
+import app.gamenative.utils.PerfGpuClock
 import java.io.File
 import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
@@ -243,6 +244,7 @@ object PerformanceMetricsCollector {
             gpuTempC = gpuTemp?.celsius,
             thermalHeadroom = ThermalHeadroom.latest,
             repeatedFrameCount = repeatedFrames,
+            gpuClockMhz = runCatching { GpuClock.currentMhz() }.getOrNull() ?: PerfGpuClock.currentMhz(),
         )
 
         publish(snapshot)
@@ -356,7 +358,7 @@ object PerformanceMetricsCollector {
             "{\"timestampMs\":%d,\"fps\":%.2f,\"frameTimeP50Ms\":%.2f,\"frameTimeP95Ms\":%.2f," +
                 "\"frameTimeMaxMs\":%.2f,\"slowFrameCount\":%d,\"totalFrameCount\":%d," +
                 "\"cpuUsagePercent\":%s,\"cpuUsageSource\":\"%s\",\"gpuUsagePercent\":%s," +
-                "\"cpuTempC\":%s,\"gpuTempC\":%s,\"bottleneck\":\"%s\",\"coreMaxPercent\":%s,\"coreLoads\":%s}",
+                "\"gpuClockMhz\":%s,\"cpuTempC\":%s,\"gpuTempC\":%s,\"bottleneck\":\"%s\",\"coreMaxPercent\":%s,\"coreLoads\":%s}",
             snapshot.timestampMs,
             snapshot.fps,
             snapshot.frameTimeP50Ms,
@@ -367,6 +369,7 @@ object PerformanceMetricsCollector {
             snapshot.cpuUsagePercent?.let { String.format(Locale.US, "%.1f", it) } ?: "null",
             snapshot.cpuUsageSource.name,
             snapshot.gpuUsagePercent?.let { String.format(Locale.US, "%.1f", it) } ?: "null",
+            snapshot.gpuClockMhz?.toString() ?: "null",
             snapshot.cpuTempC?.toString() ?: "null",
             snapshot.gpuTempC?.toString() ?: "null",
             bottleneck.key(),
