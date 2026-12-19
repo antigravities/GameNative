@@ -28,6 +28,14 @@ import org.json.JSONObject
 import timber.log.Timber
 
 object ContainerConfigTransfer {
+    /** The text the Export button writes: the container JSON, or the {wine, html5} wrapper for html5 games. */
+    fun buildExportJson(container: Container, appId: String): String {
+        if (container.containerVariant.equals(Container.CONTAINER_VARIANT_HTML5, ignoreCase = true)) {
+            return html5ExportJson(container, appId)
+        }
+        return JSONObject(container.containerJson).toString(2)
+    }
+
     suspend fun exportConfig(
         context: Context,
         appId: String,
@@ -36,11 +44,7 @@ object ContainerConfigTransfer {
         return try {
             val jsonText =
                 withContext(Dispatchers.IO) {
-                    val container = ContainerUtils.getOrCreateContainer(context, appId)
-                    if (container.containerVariant.equals(Container.CONTAINER_VARIANT_HTML5, ignoreCase = true)) {
-                        return@withContext html5ExportJson(container, appId)
-                    }
-                    JSONObject(container.containerJson).toString(2)
+                    buildExportJson(ContainerUtils.getOrCreateContainer(context, appId), appId)
                 }
 
             withContext(Dispatchers.IO) {

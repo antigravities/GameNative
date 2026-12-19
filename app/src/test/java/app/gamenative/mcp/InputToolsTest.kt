@@ -60,8 +60,8 @@ class InputToolsTest {
               {"type":"wait","ms":100}
             ]""",
         )
-        assertEquals(InputStep.Key(XKeycode.KEY_ESC, PressAction.TAP, 50), s[0])
-        assertEquals(InputStep.Key(XKeycode.KEY_W, PressAction.DOWN, 50), s[1])
+        assertEquals(InputStep.Key(listOf(XKeycode.KEY_ESC), PressAction.TAP, 50), s[0])
+        assertEquals(InputStep.Key(listOf(XKeycode.KEY_W), PressAction.DOWN, 50), s[1])
         assertEquals(InputStep.Text("hi"), s[2])
         assertEquals(InputStep.Move(10, 20), s[3])
         assertEquals(InputStep.MoveRelative(-5, 0), s[4])
@@ -75,6 +75,27 @@ class InputToolsTest {
             steps("""[{"type":"wait","ms":1},{"type":"key","key":"nope"}]""")
         }
         assertTrue(e.message!!.startsWith("Step 2"))
+    }
+
+    @Test fun keyCombos() {
+        val s = steps(
+            """[
+              {"type":"key","key":"ctrl+shift+esc"},
+              {"type":"key","key":" Alt + Enter ","action":"down"}
+            ]""",
+        )
+        assertEquals(
+            InputStep.Key(listOf(XKeycode.KEY_CTRL_L, XKeycode.KEY_SHIFT_L, XKeycode.KEY_ESC), PressAction.TAP, 50),
+            s[0],
+        )
+        assertEquals(InputStep.Key(listOf(XKeycode.KEY_ALT_L, XKeycode.KEY_ENTER), PressAction.DOWN, 50), s[1])
+    }
+
+    @Test fun badCombosRejected() {
+        assertThrows(ToolArgumentException::class.java) { steps("""[{"type":"key","key":"ctrl+"}]""") }
+        assertThrows(ToolArgumentException::class.java) { steps("""[{"type":"key","key":"ctrl+foo"}]""") }
+        assertThrows(ToolArgumentException::class.java) { steps("""[{"type":"key","key":"ctrl+control"}]""") }
+        assertThrows(ToolArgumentException::class.java) { steps("""[{"type":"key","key":"a+b+c+d+e+f+g"}]""") }
     }
 
     @Test fun clickNeedsBothCoordinates() {

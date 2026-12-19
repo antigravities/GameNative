@@ -1573,6 +1573,7 @@
     <string name="mcp_request_channel_description">Asks before an MCP client may connect or change settings</string>
     <string name="mcp_config_change_title">Change %1$s setting?</string>
     <string name="mcp_config_change_text">%1$s\n\nBefore: %2$s\n\nAfter: %3$s</string>
+    <string name="mcp_config_value_not_set">(not set)</string>
     <string name="mcp_file_write_title">Write a file in %1$s?</string>
     <string name="mcp_file_write_text">%1$s\n\n%2$s\n\n%3$s, %4$d bytes</string>
     <string name="mcp_file_write_new">New file</string>
