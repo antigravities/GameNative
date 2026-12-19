@@ -6,6 +6,7 @@ import android.os.Build
 import android.os.Environment
 import android.os.StatFs
 import app.gamenative.BuildConfig
+import app.gamenative.powercontrol.PowerManager
 import app.gamenative.powercontrol.metrics.GpuClock
 import app.gamenative.utils.PerfGpuClock
 import com.winlator.core.GPUInformation
@@ -30,7 +31,9 @@ fun Server.registerDeviceTools(context: Context) {
             "OpenGL ES renderer, vendor and version, plus clock in MHz: currentMhz, capMhz (the highest " +
             "clock currently allowed), topMhz (the highest the GPU can run), availableMhz steps, the " +
             "devfreq governor and the sysfs node read; null where the device doesn't let apps read it. " +
-            "android has the release, sdk level and security " +
+            "performanceControl names the app's performance driver (PServer, Samsung or none; null " +
+            "before it is picked) and whether it can set the CPU governor, GPU clock, bus and per-cluster " +
+            "CPU caps. android has the release, sdk level and security " +
             "patch. memory and storage are in bytes; storage covers the app's internal data partition. " +
             "app has GameNative's version and build type.",
         toolAnnotations = readOnly,
@@ -71,6 +74,14 @@ fun Server.registerDeviceTools(context: Context) {
                             put("source", curPath)
                         }
                     }
+                }
+                putJsonObject("performanceControl") {
+                    val info = PowerManager.driverInfo()
+                    put("driver", info?.name)
+                    put("cpuGovernor", info?.cpuGovernor)
+                    put("gpu", info?.gpu)
+                    put("bus", info?.bus)
+                    put("perClusterCpu", info?.perCluster)
                 }
                 putJsonObject("android") {
                     put("release", Build.VERSION.RELEASE)
