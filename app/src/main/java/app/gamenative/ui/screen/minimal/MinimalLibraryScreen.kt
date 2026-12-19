@@ -50,6 +50,7 @@ import app.gamenative.data.GameSource
 import app.gamenative.data.MinimalSyncProgress
 import app.gamenative.service.SteamService
 import app.gamenative.service.SteamService.Companion.ControllerConfigFetch
+import app.gamenative.utils.SteamUtils
 import app.gamenative.ui.component.dialog.ContainerConfigDialog
 import app.gamenative.ui.screen.library.appscreen.BaseAppScreen
 import app.gamenative.ui.screen.library.appscreen.KnownConfigInstallState
@@ -501,31 +502,39 @@ fun MinimalLibraryScreen(
     /**
      * Downloads the developer's Steam Input layout for [entry] (the one Steam Deck players get),
      * whether or not Steam Input is on, and says what happened. The layout is only used with
-     * Steam Input on, so it says so when it's off.
+     * Steam Input on, so when the game has a layout it turns Steam Input on for the container
+     * and says so.
      */
     fun fetchControllerConfig(entry: MinimalEntry) {
         overlay = Overlay.Busy("Getting the controller config for ${entry.name}…")
         scope.launch {
-            val (result, steamInputOn) = withContext(Dispatchers.IO) {
+            val (result, turnedOn) = withContext(Dispatchers.IO) {
                 val r = SteamService.downloadSteamControllerConfig(entry.appId)
+                val hasLayout = r is ControllerConfigFetch.Downloaded ||
+                    r is ControllerConfigFetch.OwnManifest ||
+                    r is ControllerConfigFetch.StockTemplate
                 val appId = steamAppId(entry.appId)
-                val on = ContainerUtils.hasContainer(context, appId) &&
-                    app.gamenative.utils.SteamUtils.isSteamInputEnabled(
-                        ContainerUtils.getContainer(context, appId),
-                        entry.appId,
-                    )
-                r to on
+                var enabled = false
+                if (hasLayout && ContainerUtils.hasContainer(context, appId)) {
+                    val container = ContainerUtils.getContainer(context, appId)
+                    if (!SteamUtils.isSteamInputEnabled(container, entry.appId)) {
+                        container.putExtra("useSteamInput", true)
+                        container.saveData()
+                        enabled = true
+                    }
+                }
+                r to enabled
             }
             overlay = null
-            val offNote = if (steamInputOn) "" else ". Turn on Use Steam Input to use it"
+            val onNote = if (turnedOn) ". Turned on Use Steam Input so the game uses it" else ""
             SnackbarManager.show(
                 when (result) {
                     is ControllerConfigFetch.Downloaded ->
-                        "Got the official controller config for ${entry.name}$offNote"
+                        "Got the official controller config for ${entry.name}$onNote"
                     ControllerConfigFetch.OwnManifest ->
-                        "${entry.name} ships its own controller config, nothing to download$offNote"
+                        "${entry.name} ships its own controller config, nothing to download$onNote"
                     is ControllerConfigFetch.StockTemplate ->
-                        "${entry.name} uses one of Steam's built-in controller templates, nothing to download$offNote"
+                        "${entry.name} uses one of Steam's built-in controller templates, nothing to download$onNote"
                     ControllerConfigFetch.NoPublishedConfig ->
                         "${entry.name} doesn't have an official controller config"
                     is ControllerConfigFetch.Failed ->
