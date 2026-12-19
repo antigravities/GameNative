@@ -1,8 +1,10 @@
 package app.gamenative.mcp.tools
 
 import android.content.Context
+import app.gamenative.ui.util.ContainerConfigTransfer
 import app.gamenative.utils.ContainerStorageManager
 import app.gamenative.utils.ContainerUtils
+import com.winlator.container.Container
 import com.winlator.container.ContainerManager
 import io.modelcontextprotocol.kotlin.sdk.server.Server
 import io.modelcontextprotocol.kotlin.sdk.types.ToolSchema
@@ -82,6 +84,42 @@ fun Server.registerGameTools(context: Context) {
                 put("containerId", containerId)
                 put("rootDir", container.rootDir.absolutePath)
                 put("config", config)
+            }
+        }
+    }
+
+    addTool(
+        name = "export_container_config",
+        title = "Export container config",
+        description = "Returns a container's config exactly as the app's Export config button " +
+            "writes it (for HTML5 games wrapped as {wine, html5}). Save `config` as a .json file " +
+            "and load it on any device with the game's Import config button. Use " +
+            "get_container_config to inspect the raw .container file instead.",
+        inputSchema = ToolSchema(
+            properties = buildJsonObject {
+                putJsonObject("containerId") {
+                    put("type", "string")
+                    put("description", "Container id, e.g. STEAM_123 (see list_installed_games).")
+                }
+            },
+            required = listOf("containerId"),
+        ),
+        toolAnnotations = readOnly,
+    ) { request ->
+        val containerId = request.params.arguments?.get("containerId")?.jsonPrimitive?.contentOrNull
+        if (containerId.isNullOrBlank()) return@addTool toolError("containerId is required")
+        runTool("export_container_config") {
+            // Look the id up among known containers; never create one or build a path from client input.
+            val container = ContainerManager(appContext).getContainerById(containerId)
+                ?: return@runTool toolError("No container with id '$containerId'")
+            // The container id is the app id (ContainerUtils.getContainerId is the identity).
+            val exported = Json.parseToJsonElement(ContainerConfigTransfer.buildExportJson(container, containerId))
+            val isHtml5 = container.containerVariant.equals(Container.CONTAINER_VARIANT_HTML5, ignoreCase = true)
+            buildJsonObject {
+                put("containerId", containerId)
+                put("variant", if (isHtml5) "html5" else "wine")
+                put("fileName", "$containerId.json")
+                put("config", exported)
             }
         }
     }

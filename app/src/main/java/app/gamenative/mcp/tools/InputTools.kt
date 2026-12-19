@@ -37,6 +37,7 @@ internal const val MAX_TEXT_LENGTH = 1_000
 private const val DEFAULT_HOLD_MS = 50
 private const val CHAR_DELAY_MS = 15
 private const val MAX_SCROLL = 20
+private const val MAX_COMBO_KEYS = 6
 
 internal enum class PressAction(val id: String) { TAP("tap"), DOWN("down"), UP("up") }
 
@@ -44,7 +45,8 @@ internal enum class MouseButton(val id: String) { LEFT("left"), RIGHT("right"), 
 
 /** One validated step of a send_game_input call. */
 internal sealed interface InputStep {
-    data class Key(val key: XKeycode, val action: PressAction, val holdMs: Int) : InputStep
+    /** One key, or a combo: [keys] are pressed in order and released in reverse. */
+    data class Key(val keys: List<XKeycode>, val action: PressAction, val holdMs: Int) : InputStep
     data class Text(val text: String) : InputStep
     data class Move(val x: Int, val y: Int) : InputStep
     data class MoveRelative(val dx: Int, val dy: Int) : InputStep
@@ -86,6 +88,21 @@ internal fun parseKeyName(raw: String): XKeycode? {
     }
 }
 
+/** "esc" or a combo joined with +, e.g. "ctrl+shift+esc"; throws on an empty, unknown or repeated key. */
+private fun parseKeyCombo(name: String, step: Int): List<XKeycode> {
+    val parts = name.split('+').map { it.trim() }
+    if (parts.size > MAX_COMBO_KEYS) throw ToolArgumentException("Step $step: at most $MAX_COMBO_KEYS keys in a combo, got ${parts.size}")
+    val keys = parts.map { part ->
+        if (part.isEmpty()) throw ToolArgumentException("Step $step: empty key in '$name'")
+        parseKeyName(part)
+            ?: throw ToolArgumentException("Step $step: unknown key '$part'. Keys: ${validKeyNames.joinToString()}")
+    }
+    keys.groupBy { it }.values.firstOrNull { it.size > 1 }?.let {
+        throw ToolArgumentException("Step $step: ${it.first().name.removePrefix("KEY_")} appears twice in '$name'")
+    }
+    return keys
+}
+
 private fun JsonObject.str(name: String, step: Int): String? {
     val v = this[name] ?: return null
     if (v is JsonNull) return null
@@ -125,9 +142,7 @@ internal fun parseInputSteps(actions: JsonArray): List<InputStep> {
         when (val type = obj.str("type", n) ?: throw ToolArgumentException("Step $n: 'type' is required")) {
             "key" -> {
                 val name = obj.str("key", n) ?: throw ToolArgumentException("Step $n: 'key' is required")
-                val key = parseKeyName(name)
-                    ?: throw ToolArgumentException("Step $n: unknown key '$name'. Keys: ${validKeyNames.joinToString()}")
-                InputStep.Key(key, pressAction(obj, n), holdMs(obj, n))
+                InputStep.Key(parseKeyCombo(name, n), pressAction(obj, n), holdMs(obj, n))
             }
             "text" -> {
                 val text = obj.str("text", n) ?: throw ToolArgumentException("Step $n: 'text' is required")
@@ -204,12 +219,12 @@ private suspend fun runSteps(xServer: XServer, steps: List<InputStep>): List<Str
         for (step in steps) {
             when (step) {
                 is InputStep.Key -> when (step.action) {
-                    PressAction.DOWN -> keyDown(step.key)
-                    PressAction.UP -> keyUp(step.key)
+                    PressAction.DOWN -> step.keys.forEach(::keyDown)
+                    PressAction.UP -> step.keys.asReversed().forEach(::keyUp)
                     PressAction.TAP -> {
-                        keyDown(step.key)
+                        step.keys.forEach(::keyDown)
                         delay(step.holdMs.toLong())
-                        keyUp(step.key)
+                        step.keys.asReversed().forEach(::keyUp)
                     }
                 }
                 is InputStep.Text -> {
@@ -298,13 +313,15 @@ fun Server.registerInputTools(context: Context) {
             "move {x, y}; move_relative {dx, dy}; click {button: left|right|middle, action: tap|down|up, " +
             "x?, y?, holdMs}; scroll {direction: up|down, amount}; wait {ms}. Key names: letters, digits, " +
             "F1-F12, ESC, ENTER, SPACE, TAB, BKSP, DEL, UP/DOWN/LEFT/RIGHT, SHIFT, CTRL, ALT, HOME, END, " +
-            "PAGEUP, PAGEDOWN, … (case-insensitive). x/y are game-screen pixels (screenWidth x " +
+            "PAGEUP, PAGEDOWN, … (case-insensitive). A key may be a combo joined with +, e.g. " +
+            "ctrl+c, alt+enter, ctrl+shift+esc: its keys are pressed in order and released in " +
+            "reverse (down/up press or release them all). x/y are game-screen pixels (screenWidth x " +
             "screenHeight in the result): scale take_screenshot coordinates by screenWidth / its " +
             "originalWidth (same for height). Up to $MAX_INPUT_STEPS steps and ${MAX_INPUT_WAIT_MS / 1000} s of " +
             "waits/holds/typing per call. Keys or buttons still held when the call ends are released.",
         inputSchema = ToolSchema(
             properties = buildJsonObject {
-                prop("actions", "array", "Steps to run in order, e.g. [{\"type\":\"key\",\"key\":\"esc\"}, {\"type\":\"click\",\"x\":640,\"y\":360}].") {
+                prop("actions", "array", "Steps to run in order, e.g. [{\"type\":\"key\",\"key\":\"esc\"}, {\"type\":\"key\",\"key\":\"alt+enter\"}, {\"type\":\"click\",\"x\":640,\"y\":360}].") {
                     put("items", buildJsonObject { put("type", "object") })
                 }
             },
