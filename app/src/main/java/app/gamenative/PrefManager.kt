@@ -2344,4 +2344,10 @@ object PrefManager {
     var mcpServerPort: Int
         get() = getPref(MCP_SERVER_PORT, 8765)
         set(value) { setPref(MCP_SERVER_PORT, value) }
+
+    // MCP client tokens (JSON list of {hash, client, issuedAt}; hashes only, see McpClientTokens).
+    private val MCP_CLIENT_TOKENS = stringPreferencesKey("mcp_client_tokens")
+    var mcpClientTokens: String
+        get() = getPref(MCP_CLIENT_TOKENS, "")
+        set(value) { setPref(MCP_CLIENT_TOKENS, value) }
 }
