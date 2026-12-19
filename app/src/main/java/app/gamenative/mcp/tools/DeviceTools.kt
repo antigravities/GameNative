@@ -6,9 +6,12 @@ import android.os.Build
 import android.os.Environment
 import android.os.StatFs
 import app.gamenative.BuildConfig
+import app.gamenative.powercontrol.metrics.GpuClock
+import app.gamenative.utils.PerfGpuClock
 import com.winlator.core.GPUInformation
 import io.modelcontextprotocol.kotlin.sdk.server.Server
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -24,7 +27,10 @@ fun Server.registerDeviceTools(context: Context) {
         description = "Describes the device GameNative runs on. device has the raw android.os.Build " +
             "strings (manufacturer, brand, model, device, product, board, hardware) as a game fix or " +
             "device check would see them, plus socManufacturer/socModel on Android 12+. gpu has the " +
-            "OpenGL ES renderer, vendor and version. android has the release, sdk level and security " +
+            "OpenGL ES renderer, vendor and version, plus clock in MHz: currentMhz, capMhz (the highest " +
+            "clock currently allowed), topMhz (the highest the GPU can run), availableMhz steps, the " +
+            "devfreq governor and the sysfs node read; null where the device doesn't let apps read it. " +
+            "android has the release, sdk level and security " +
             "patch. memory and storage are in bytes; storage covers the app's internal data partition. " +
             "app has GameNative's version and build type.",
         toolAnnotations = readOnly,
@@ -50,6 +56,21 @@ fun Server.registerDeviceTools(context: Context) {
                     put("renderer", runCatching { GPUInformation.getRenderer(appContext) }.getOrNull())
                     put("vendor", runCatching { GPUInformation.getVendor(appContext) }.getOrNull())
                     put("version", runCatching { GPUInformation.getVersion(appContext) }.getOrNull())
+                    val curPath = PerfGpuClock.curPath
+                    val currentMhz = runCatching { GpuClock.currentMhz() }.getOrNull() ?: PerfGpuClock.currentMhz()
+                    if (curPath == null && currentMhz == null) {
+                        put("clock", JsonNull)
+                    } else {
+                        putJsonObject("clock") {
+                            put("currentMhz", currentMhz)
+                            put("capMhz", runCatching { PerfGpuClock.readMhz(PerfGpuClock.maxPath(curPath)) }.getOrNull())
+                            put("topMhz", runCatching { PerfGpuClock.topMhz(curPath) }.getOrNull())
+                            val steps = runCatching { PerfGpuClock.availableMhz(curPath) }.getOrDefault(emptyList())
+                            put("availableMhz", JsonArray(steps.map { JsonPrimitive(it) }))
+                            put("governor", runCatching { PerfGpuClock.governor(curPath) }.getOrNull())
+                            put("source", curPath)
+                        }
+                    }
                 }
                 putJsonObject("android") {
                     put("release", Build.VERSION.RELEASE)

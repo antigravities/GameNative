@@ -24,4 +24,6 @@ data class MetricsSnapshot(
      * outside gamescope sessions and with frame generation on, where it is not counted.
      */
     val repeatedFrameCount: Int? = null,
+    /** GPU clock in MHz when the sample was taken, null where the device doesn't expose it. */
+    val gpuClockMhz: Int? = null,
 )
