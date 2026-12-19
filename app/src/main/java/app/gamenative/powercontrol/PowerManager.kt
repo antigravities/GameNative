@@ -294,6 +294,27 @@ object PowerManager {
         currentProfile = driver.getDefaultProfile()
     }
 
+    /** Which performance driver [initialize] picked and what it can control. */
+    data class DriverInfo(val name: String, val cpuGovernor: Boolean, val gpu: Boolean, val bus: Boolean, val perCluster: Boolean)
+
+    /** [DriverInfo] for the picked driver, or null before [initialize] has picked one. */
+    fun driverInfo(): DriverInfo? {
+        if (!::driver.isInitialized) return null
+        val d = driver
+        val name = when (d) {
+            is PServerDriver -> "PServer"
+            is SamsungPerformanceDriver -> "Samsung"
+            else -> "none"
+        }
+        return DriverInfo(
+            name = name,
+            cpuGovernor = runCatching { d.isGovernorSupported() }.getOrDefault(false),
+            gpu = runCatching { d.isGpuSupported() }.getOrDefault(false),
+            bus = runCatching { d.isBusSupported() }.getOrDefault(false),
+            perCluster = runCatching { d.isPerClusterSupported() }.getOrDefault(false),
+        )
+    }
+
     /**
      * Get Driver Default Profile
      */
