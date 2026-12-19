@@ -50,6 +50,7 @@ import app.gamenative.data.GameSource
 import app.gamenative.data.MinimalSyncProgress
 import app.gamenative.service.SteamService
 import app.gamenative.service.SteamService.Companion.ControllerConfigFetch
+import app.gamenative.inputcontrols.SteamTemplateControls
 import app.gamenative.utils.SteamUtils
 import app.gamenative.ui.component.dialog.ContainerConfigDialog
 import app.gamenative.ui.screen.library.appscreen.BaseAppScreen
@@ -503,27 +504,36 @@ fun MinimalLibraryScreen(
      * Downloads the developer's Steam Input layout for [entry] (the one Steam Deck players get),
      * whether or not Steam Input is on, and says what happened. The layout is only used with
      * Steam Input on, so when the game has its own layout it turns Steam Input on for the container
-     * and says so. A stock template is left alone: those are the real client's generic
-     * keyboard/mouse emulation, which the Steam emulator can't do, so Steam Input wouldn't help.
+     * and says so. A stock template needs the real client's keyboard/mouse emulation, which the
+     * Steam emulator can't do, so its equivalent goes into the physical controller bindings instead.
      */
     fun fetchControllerConfig(entry: MinimalEntry) {
         overlay = Overlay.Busy("Getting the controller config for ${entry.name}…")
         scope.launch {
-            val (result, turnedOn) = withContext(Dispatchers.IO) {
+            var turnedOn = false
+            var applied: SteamTemplateControls.Preset? = null
+            var applyFailed = false
+            val result = withContext(Dispatchers.IO) {
                 val r = SteamService.downloadSteamControllerConfig(entry.appId)
                 val hasLayout = r is ControllerConfigFetch.Downloaded ||
                     r is ControllerConfigFetch.OwnManifest
+                val preset = (r as? ControllerConfigFetch.StockTemplate)
+                    ?.let { SteamTemplateControls.presetFor(it.templateIndex) }
                 val appId = steamAppId(entry.appId)
-                var enabled = false
-                if (hasLayout && ContainerUtils.hasContainer(context, appId)) {
+                if ((hasLayout || preset != null) && ContainerUtils.hasContainer(context, appId)) {
                     val container = ContainerUtils.getContainer(context, appId)
-                    if (!SteamUtils.isSteamInputEnabled(container, entry.appId)) {
+                    if (hasLayout && !SteamUtils.isSteamInputEnabled(container, entry.appId)) {
                         container.putExtra("useSteamInput", true)
                         container.saveData()
-                        enabled = true
+                        turnedOn = true
                     }
+                    if (preset != null) {
+                        if (SteamTemplateControls.apply(context, container, preset)) applied = preset else applyFailed = true
+                    }
+                } else if (preset != null) {
+                    applyFailed = true
                 }
-                r to enabled
+                r
             }
             overlay = null
             val onNote = if (turnedOn) ". Turned on Use Steam Input so the game uses it" else ""
@@ -533,8 +543,16 @@ fun MinimalLibraryScreen(
                         "Got the official controller config for ${entry.name}$onNote"
                     ControllerConfigFetch.OwnManifest ->
                         "${entry.name} ships its own controller config, nothing to download$onNote"
-                    is ControllerConfigFetch.StockTemplate ->
-                        "${entry.name} only has one of Steam's generic templates. Set up buttons in Edit Physical Controller instead"
+                    is ControllerConfigFetch.StockTemplate -> when {
+                        applied == SteamTemplateControls.Preset.MOUSE ->
+                            "${entry.name} has no controller support, so the left stick now moves the mouse and A/B click. Change it in Edit Physical Controller"
+                        applied == SteamTemplateControls.Preset.WASD ->
+                            "Set up Steam's keyboard and mouse template for ${entry.name}. Change it in Edit Physical Controller"
+                        applyFailed ->
+                            "Couldn't set up controls for ${entry.name}. Launch it once, then try again"
+                        else ->
+                            "${entry.name} uses a standard gamepad template, so the default controls already match"
+                    }
                     ControllerConfigFetch.NoPublishedConfig ->
                         "${entry.name} doesn't have an official controller config"
                     is ControllerConfigFetch.Failed ->
