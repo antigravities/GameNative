@@ -28,6 +28,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import app.gamenative.PrefManager
@@ -54,6 +55,7 @@ fun CustomCompatServiceDialog(
     DialogSound()
     val scope = rememberCoroutineScope()
     var url by remember { mutableStateOf(PrefManager.customCompatServiceUrl) }
+    var apiKey by remember { mutableStateOf(PrefManager.customCompatApiKey) }
     var selectedId by remember { mutableIntStateOf(PrefManager.customCompatDeviceId) }
     var devices by remember { mutableStateOf<List<CustomCompatService.Device>?>(null) }
     var loading by remember { mutableStateOf(false) }
@@ -75,8 +77,9 @@ fun CustomCompatServiceDialog(
     // Show the saved device list straight away when a service is already set
     LaunchedEffect(Unit) { if (url.isNotBlank()) load() }
 
-    fun save(newUrl: String, device: CustomCompatService.Device?) {
+    fun save(newUrl: String, device: CustomCompatService.Device?, newApiKey: String) {
         PrefManager.customCompatServiceUrl = newUrl
+        PrefManager.customCompatApiKey = newApiKey.trim()
         PrefManager.customCompatDeviceId = device?.id ?: 0
         PrefManager.customCompatDeviceLabel = device?.label.orEmpty()
         CustomCompatService.clearCaches()
@@ -110,6 +113,17 @@ fun CustomCompatServiceDialog(
                         placeholder = { Text("https://example.com/") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
+                        showKeyboardOnFocus = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    NoExtractOutlinedTextField(
+                        value = apiKey,
+                        onValueChange = { apiKey = it },
+                        label = { Text(stringResource(R.string.custom_compat_api_key_label)) },
+                        supportingText = { Text(stringResource(R.string.custom_compat_api_key_hint)) },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
                         showKeyboardOnFocus = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -161,12 +175,12 @@ fun CustomCompatServiceDialog(
                 val selected = devices?.firstOrNull { it.id == selectedId }
                 RingTextButton(
                     enabled = selected != null && url.isNotBlank(),
-                    onClick = { save(CustomCompatService.normalizeBase(url), selected) },
+                    onClick = { save(CustomCompatService.normalizeBase(url), selected, apiKey) },
                 ) { Text(stringResource(R.string.save)) }
             },
             dismissButton = {
                 Row {
-                    RingTextButton(onClick = { save("", null) }) { Text(stringResource(R.string.custom_compat_clear)) }
+                    RingTextButton(onClick = { save("", null, "") }) { Text(stringResource(R.string.custom_compat_clear)) }
                     RingTextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
                 }
             },

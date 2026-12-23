@@ -61,6 +61,7 @@ import app.gamenative.ui.screen.library.appscreen.applyKnownConfig
 import app.gamenative.ui.util.ContainerConfigTransfer
 import app.gamenative.ui.util.SnackbarManager
 import app.gamenative.utils.ContainerUtils
+import app.gamenative.utils.CustomCompatService
 import app.gamenative.utils.SteamGameOps
 import com.skydoves.landscapist.ImageOptions
 import com.skydoves.landscapist.coil.CoilImage
@@ -122,7 +123,21 @@ private sealed interface Overlay {
 
     /** Result of "Check all for updates": games with an update, to update one or all. */
     data class Updates(val entries: List<MinimalEntry>) : Overlay
+
+    /** Publishing a compat report, step 1: pick the 1–4 rating ([comment] survives going back). */
+    data class ReportRating(val entry: MinimalEntry, val comment: String = "") : Overlay
+
+    /** Step 2: the optional comment. */
+    data class ReportComment(val entry: MinimalEntry, val rating: Int, val comment: String = "") : Overlay
 }
+
+/** The compat service's ratings, best first: value to (short name, menu description). */
+private val REPORT_RATINGS = listOf(
+    4 to ("Perfect" to "Perfect: runs as it should"),
+    3 to ("Playable" to "Playable: playable with some issues"),
+    2 to ("Boots" to "Boots: starts, but isn't really playable"),
+    1 to ("Broken" to "Broken: doesn't start, or crashes before it's playable"),
+)
 
 /** Overlays that are mid-operation; everything else closes when hidden games are hidden again. */
 private fun Overlay.isWorking(): Boolean =
@@ -607,6 +622,46 @@ fun MinimalLibraryScreen(
         }
     }
 
+    /** Last step of "Publish compat report": confirm, then send it behind a busy screen. */
+    fun confirmPublishReport(entry: MinimalEntry, rating: Int, comment: String) {
+        val ratingName = REPORT_RATINGS.firstOrNull { it.first == rating }?.second?.first ?: rating.toString()
+        val device = PrefManager.customCompatDeviceLabel.ifBlank { "your device" }
+        overlay = Overlay.Confirm(
+            message = "Publish a $ratingName report for ${entry.name} on $device?" +
+                if (comment.isNotBlank()) "\n\n\"${comment.trim()}\"" else "",
+            confirmLabel = "PUBLISH",
+            note = "The container config and controller profile are included. Reports are public and can't be edited or deleted from here.",
+        ) {
+            overlay = Overlay.Busy("Publishing report for ${entry.name}…")
+            scope.launch {
+                val result = try {
+                    CustomCompatService.publishContainerReport(context, entry.appId, rating, comment)
+                } finally {
+                    overlay = null
+                }
+                when (result) {
+                    is CustomCompatService.PublishResult.Published -> {
+                        SnackbarManager.show("Published report${if (result.id > 0) " #${result.id}" else ""} for ${entry.name}")
+                        viewModel.refreshCompatRatings()
+                    }
+                    CustomCompatService.PublishResult.BadKey -> overlay = Overlay.Notice(
+                        "Report not published",
+                        "The compatibility service rejected the API key.\n\n" +
+                            "Check it in Settings > Emulation > Custom compatibility service.",
+                    )
+                    is CustomCompatService.PublishResult.RateLimited -> SnackbarManager.show(
+                        "Too many reports published, try again" +
+                            (result.retryAfterSec?.let { " in ${(it + 59) / 60} min" } ?: " later"),
+                    )
+                    is CustomCompatService.PublishResult.Error -> overlay = Overlay.Notice(
+                        "Report not published",
+                        "Couldn't publish the report for ${entry.name}.\n\n${result.message}",
+                    )
+                }
+            }
+        }
+    }
+
     val onA: () -> Unit = {
         selectedEntry?.let { e ->
             when (primaryAction(e)) {
@@ -826,6 +881,9 @@ fun MinimalLibraryScreen(
                         if (e.installed) add("Import config" to { importConfig(e) })
                         if (e.installed) add("Export config" to { exportConfig(e) })
                         if (e.installed && !e.orphan) add("Get controller config" to { fetchControllerConfig(e) })
+                        if (e.installed && !e.orphan && CustomCompatService.canPublish) {
+                            add("Publish compat report" to { overlay = Overlay.ReportRating(e) })
+                        }
                         val idle = e.downloadPercent == null && !e.paused && !e.starting
                         if (e.installed && idle && !e.orphan) {
                             add((if (e.updateAvailable) "Update game" else "Check for update") to {
@@ -1043,6 +1101,20 @@ fun MinimalLibraryScreen(
                     }
                 },
                 onDismiss = { overlay = null },
+            )
+            is Overlay.ReportRating -> MinUiMenu(
+                title = "Rate ${o.entry.name}",
+                items = REPORT_RATINGS.map { (rating, names) ->
+                    names.second to { overlay = Overlay.ReportComment(o.entry, rating, o.comment) }
+                },
+                onDismiss = { overlay = Overlay.Menu },
+            )
+            is Overlay.ReportComment -> MinUiTextEntry(
+                title = "Comment (optional)",
+                label = "What works, what's broken, tweaks needed. Leave empty to skip. Don't include anything private.",
+                initial = o.comment,
+                onDone = { confirmPublishReport(o.entry, o.rating, it) },
+                onCancel = { overlay = Overlay.ReportRating(o.entry, it) },
             )
             is Overlay.HideIntro -> MinUiHideIntro(
                 name = o.entry.name,

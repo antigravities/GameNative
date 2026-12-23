@@ -464,6 +464,26 @@ object ControlProfileService {
         } ?: throw IOException("Unable to create profile")
     }
 
+    /**
+     * [container]'s selected control profile as it's currently in effect (profile sections plus the
+     * container-held gyro/touchscreen/shooter settings), in the portable .icp export form. Null when
+     * the container has no profile selected or it can't be read.
+     */
+    fun exportContainerProfileJson(
+        context: Context,
+        container: Container,
+        manager: InputControlsManager,
+    ): String? {
+        val selectedId = container.getExtra("profileId", "0").toIntOrNull() ?: 0
+        if (selectedId <= 0) return null
+        val selected = manager.getProfile(selectedId) ?: return null
+        val sections = sectionsOf(readProfileJson(context, selected))
+        if (sections.isEmpty()) return null
+        return captureCurrentJson(context, container, manager, selected.name, sections)
+            .put("id", 0)
+            .toString(2)
+    }
+
     fun builtInProfileNames(context: Context): Set<String> = runCatching {
         context.assets.list("inputcontrols/profiles").orEmpty().mapNotNullTo(mutableSetOf()) { assetName ->
             runCatching {

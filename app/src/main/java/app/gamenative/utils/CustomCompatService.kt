@@ -3,6 +3,8 @@ package app.gamenative.utils
 import android.content.Context
 import app.gamenative.PluviaApp
 import app.gamenative.PrefManager
+import app.gamenative.data.GameSource
+import app.gamenative.ui.util.ContainerConfigTransfer
 import app.gamenative.inputcontrols.ControlProfileService
 import com.winlator.container.Container
 import com.winlator.inputcontrols.InputControlsManager
@@ -13,7 +15,9 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import timber.log.Timber
@@ -213,6 +217,114 @@ object CustomCompatService {
         is JSONObject -> value
         is String -> value.takeIf { it.isNotBlank() }?.let { JSONObject(it.removePrefix("\uFEFF")) }
         else -> null
+    }
+
+    /** The service's emulator id for GameNative. */
+    const val EMULATOR_GAMENATIVE = 2
+
+    /** A service and device are set and there's an API key to publish with. */
+    val canPublish: Boolean
+        get() = isConfigured && PrefManager.customCompatApiKey.isNotBlank()
+
+    sealed interface PublishResult {
+        data class Published(val id: Int) : PublishResult
+        /** 401: key missing, mistyped, revoked, or its account lost access. */
+        data object BadKey : PublishResult
+        data class RateLimited(val retryAfterSec: Int?) : PublishResult
+        data class Error(val message: String) : PublishResult
+    }
+
+    /** `POST /api/reports` body. [config] and [controllerConfig] are sent as the exact exported text. */
+    internal fun buildReportBody(
+        steamAppId: Int,
+        deviceId: Int,
+        rating: Int,
+        comment: String?,
+        config: String,
+        controllerConfig: String?,
+    ): JSONObject = JSONObject().apply {
+        put("appid", steamAppId)
+        put("device", deviceId)
+        put("emulator", EMULATOR_GAMENATIVE)
+        put("rating", rating)
+        put("comment", comment?.trim()?.takeIf { it.isNotEmpty() } ?: JSONObject.NULL)
+        put("config", config)
+        put("controllerConfig", controllerConfig ?: JSONObject.NULL)
+    }
+
+    /**
+     * Publishes a report for [steamAppId]'s container: its config exactly as Export writes it, plus its
+     * selected control profile when it has one.
+     */
+    suspend fun publishContainerReport(
+        context: Context,
+        steamAppId: Int,
+        rating: Int,
+        comment: String?,
+    ): PublishResult {
+        val (config, controller) = try {
+            withContext(Dispatchers.IO) {
+                val appId = "${GameSource.STEAM.name}_$steamAppId"
+                val container = ContainerUtils.getOrCreateContainer(context, appId)
+                val config = ContainerConfigTransfer.buildExportJson(container, appId)
+                val controller = try {
+                    val manager = PluviaApp.inputControlsManager ?: InputControlsManager(context)
+                    ControlProfileService.exportContainerProfileJson(context, container, manager)
+                } catch (e: Exception) {
+                    Timber.tag(TAG).w(e, "Couldn't export the control profile of $appId")
+                    null
+                }
+                config to controller
+            }
+        } catch (e: Exception) {
+            Timber.tag(TAG).w(e, "Couldn't read the container of app $steamAppId")
+            return PublishResult.Error("Couldn't read the container: ${e.message ?: e.javaClass.simpleName}")
+        }
+        return publishReport(steamAppId, rating, comment, config, controller)
+    }
+
+    /** Publishes a report for the configured device. Never retries; the key is never logged. */
+    suspend fun publishReport(
+        steamAppId: Int,
+        rating: Int,
+        comment: String?,
+        config: String,
+        controllerConfig: String?,
+    ): PublishResult = withContext(Dispatchers.IO) {
+        val base = normalizeBase(PrefManager.customCompatServiceUrl)
+        val key = PrefManager.customCompatApiKey
+        if (!isConfigured || key.isBlank()) return@withContext PublishResult.BadKey
+        val body = buildReportBody(steamAppId, PrefManager.customCompatDeviceId, rating, comment, config, controllerConfig)
+        val request = Request.Builder()
+            .url("$base/api/reports")
+            .header("Authorization", "Bearer $key")
+            .header("Accept", "application/json")
+            .post(body.toString().toRequestBody("application/json".toMediaType()))
+            .build()
+        try {
+            http.newCall(request).execute().use { response ->
+                val text = response.body?.string().orEmpty()
+                val json = runCatching { JSONObject(text) }.getOrNull()
+                when (response.code) {
+                    201, 200 -> {
+                        clearCaches()
+                        val id = json?.optInt("id", 0) ?: 0
+                        Timber.tag(TAG).i("Published report $id for app $steamAppId")
+                        PublishResult.Published(id)
+                    }
+                    401 -> PublishResult.BadKey
+                    429 -> PublishResult.RateLimited(response.header("Retry-After")?.trim()?.toIntOrNull())
+                    else -> {
+                        val message = json?.optString("error")?.takeIf { it.isNotBlank() } ?: "HTTP ${response.code}"
+                        Timber.tag(TAG).w("Publishing report for app $steamAppId failed: $message")
+                        PublishResult.Error(message)
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Timber.tag(TAG).w(e, "Publishing report for app $steamAppId failed")
+            PublishResult.Error(e.message ?: e.javaClass.simpleName)
+        }
     }
 
     /** The selected device's known config for [steamAppId], or null when there's none (or it isn't set up). */

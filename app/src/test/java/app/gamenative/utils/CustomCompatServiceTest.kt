@@ -108,4 +108,31 @@ class CustomCompatServiceTest {
         assertEquals("p", CustomCompatService.parseControllerConfig(JSONObject().put("name", "p"))!!.getString("name"))
         assertNull(CustomCompatService.parseControllerConfig(""))
     }
+
+    @Test
+    fun reportBodyHasRequiredFieldsAndExactConfig() {
+        val config = "{\n    \"id\": \"STEAM_1386250\",\n    \"screenSize\": \"1280x960\"\n}"
+        val icp = "{\n  \"schemaVersion\": 1,\n  \"name\": \"p\"\n}"
+        val body = CustomCompatService.buildReportBody(1386250, 1, 3, "  Playable at 1280x960.  ", config, icp)
+        assertEquals(1386250, body.getInt("appid"))
+        assertEquals(1, body.getInt("device"))
+        assertEquals(CustomCompatService.EMULATOR_GAMENATIVE, body.getInt("emulator"))
+        assertEquals(2, body.getInt("emulator"))
+        assertEquals(3, body.getInt("rating"))
+        assertEquals("Playable at 1280x960.", body.getString("comment"))
+        // Sent as the exported text, not re-serialized.
+        assertEquals(config, body.getString("config"))
+        assertEquals(icp, body.getString("controllerConfig"))
+        // Round-trips through the wire form unchanged.
+        assertEquals(config, JSONObject(body.toString()).getString("config"))
+    }
+
+    @Test
+    fun reportBodyNullsBlankCommentAndMissingController() {
+        val body = CustomCompatService.buildReportBody(10, 2, 4, "   ", "{}", null)
+        assertFalse(body.isNull("config"))
+        assertEquals(true, body.isNull("comment"))
+        assertEquals(true, body.isNull("controllerConfig"))
+        assertEquals(true, body.has("controllerConfig"))
+    }
 }

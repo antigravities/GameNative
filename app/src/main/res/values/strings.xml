@@ -1520,6 +1520,8 @@
     <string name="custom_compat_off">Off — known configs come from GameNative only</string>
     <string name="custom_compat_description">Known configs for Steam games are taken from this service\'s reports for the device you pick. GameNative\'s are used when it has none.</string>
     <string name="custom_compat_url_label">Service URL</string>
+    <string name="custom_compat_api_key_label">API key</string>
+    <string name="custom_compat_api_key_hint">Optional. Lets you publish reports from the minimal launcher</string>
     <string name="custom_compat_load_devices">Load devices</string>
     <string name="custom_compat_load_failed">Couldn\'t load devices from that URL</string>
     <string name="custom_compat_no_devices">That service lists no devices</string>
