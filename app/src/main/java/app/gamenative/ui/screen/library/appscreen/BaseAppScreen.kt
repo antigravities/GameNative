@@ -77,6 +77,7 @@ import app.gamenative.ui.util.ContainerConfigTransfer
 import app.gamenative.ui.util.SnackbarManager
 import app.gamenative.utils.BestConfigService
 import app.gamenative.utils.CloudSaveBackupManager
+import app.gamenative.utils.CustomCompatService
 import app.gamenative.utils.ContainerUtils
 import app.gamenative.utils.DeviceGameStatsCache
 import app.gamenative.utils.SessionReport
@@ -153,6 +154,7 @@ internal suspend fun applyKnownConfig(
             gameName = gameName,
             gpuName = gpuName,
             gameStore = gameSource.name,
+            steamAppId = gameId.takeIf { gameSource == GameSource.STEAM },
         )
         if (bestConfig == null) {
             SnackbarManager.show(context.getString(R.string.best_config_fetch_failed))
@@ -211,6 +213,9 @@ internal suspend fun applyKnownConfig(
                             val updated = ContainerUtils.applyBestConfigMapToContainerData(cd, forced)
                             ContainerUtils.applyToContainer(context, c, updated)
                             SessionReport.markConfigApplied(c, "known", bestConfig.toMatch())
+                            if (!CustomCompatService.afterKnownConfigApplied(context, c, bestConfig, gameName)) {
+                                SnackbarManager.show(context.getString(R.string.custom_compat_controller_apply_failed))
+                            }
                             SnackbarManager.show(context.getString(R.string.best_config_applied_with_defaults))
                         } else {
                             SnackbarManager.show(context.getString(R.string.best_config_known_config_invalid))
@@ -230,6 +235,9 @@ internal suspend fun applyKnownConfig(
             )
             ContainerUtils.applyToContainer(context, container, updatedData)
             SessionReport.markConfigApplied(container, "known", bestConfig.toMatch())
+            if (!CustomCompatService.afterKnownConfigApplied(context, container, bestConfig, gameName)) {
+                SnackbarManager.show(context.getString(R.string.custom_compat_controller_apply_failed))
+            }
             SnackbarManager.show(context.getString(R.string.best_config_applied_successfully))
         } else {
             SnackbarManager.show(context.getString(R.string.best_config_known_config_invalid))

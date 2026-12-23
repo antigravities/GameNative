@@ -2130,6 +2130,23 @@ object PrefManager {
         get() = getPref(AUTO_APPLY_KNOWN_CONFIG, true)
         set(value) = setPref(AUTO_APPLY_KNOWN_CONFIG, value)
 
+    // User-chosen compatibility service checked before GameNative's for known configs (blank = off)
+    private val CUSTOM_COMPAT_SERVICE_URL = stringPreferencesKey("custom_compat_service_url")
+    var customCompatServiceUrl: String
+        get() = getPref(CUSTOM_COMPAT_SERVICE_URL, "")
+        set(value) = setPref(CUSTOM_COMPAT_SERVICE_URL, value)
+
+    // That service's device whose reports are used (0 = none)
+    private val CUSTOM_COMPAT_DEVICE_ID = intPreferencesKey("custom_compat_device_id")
+    var customCompatDeviceId: Int
+        get() = getPref(CUSTOM_COMPAT_DEVICE_ID, 0)
+        set(value) = setPref(CUSTOM_COMPAT_DEVICE_ID, value)
+
+    private val CUSTOM_COMPAT_DEVICE_LABEL = stringPreferencesKey("custom_compat_device_label")
+    var customCompatDeviceLabel: String
+        get() = getPref(CUSTOM_COMPAT_DEVICE_LABEL, "")
+        set(value) = setPref(CUSTOM_COMPAT_DEVICE_LABEL, value)
+
     // Game compatibility cache (JSON string)
     private val GAME_COMPATIBILITY_CACHE = stringPreferencesKey("game_compatibility_cache")
     var gameCompatibilityCache: String

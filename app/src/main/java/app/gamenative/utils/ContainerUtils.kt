@@ -1290,6 +1290,8 @@ object ContainerUtils {
         // Check for cached best config (store-backed games only, only if no custom config provided)
         var bestConfigMap: Map<String, Any?>? = null
         var bestConfigMatch: BestConfigService.BestConfigMatch? = null
+        var bestConfigResponse: BestConfigService.BestConfigResponse? = null
+        var bestConfigGameName = ""
 
         if (supportsKnownConfigAutoApply(gameSource) && customConfig == null && PrefManager.autoApplyKnownConfig) {
             try {
@@ -1306,6 +1308,7 @@ object ContainerUtils {
                                 gameName = gameName,
                                 gpuName = gpuName,
                                 gameStore = gameSource.name,
+                                steamAppId = extractGameIdFromContainerId(appId).takeIf { gameSource == GameSource.STEAM },
                             )
                             if (bestConfig != null && bestConfig.matchType != "no_match") {
                                 Timber.i("Applying best config for $gameName (matchType: ${bestConfig.matchType})")
@@ -1321,6 +1324,8 @@ object ContainerUtils {
                                 if (parsedConfig != null && parsedConfig.isNotEmpty()) {
                                     bestConfigMap = parsedConfig
                                     bestConfigMatch = bestConfig.toMatch()
+                                    bestConfigResponse = bestConfig
+                                    bestConfigGameName = gameName
                                 }
                             }
                         } catch (e: Exception) {
@@ -1455,6 +1460,7 @@ object ContainerUtils {
         if (customConfig?.dxwrapper != null) {
             applyToContainer(context, container, containerData)
             SessionReport.markConfigApplied(container, if (bestConfigMap.isNullOrEmpty()) "default" else "known", bestConfigMatch)
+            bestConfigResponse?.let { CustomCompatService.afterKnownConfigApplied(context, container, it, bestConfigGameName) }
             return container
         }
 
@@ -1504,6 +1510,7 @@ object ContainerUtils {
         // Apply container data with the determined DX wrapper
         applyToContainer(context, container, containerData)
         SessionReport.markConfigApplied(container, if (bestConfigMap.isNullOrEmpty()) "default" else "known", bestConfigMatch)
+        bestConfigResponse?.let { CustomCompatService.afterKnownConfigApplied(context, container, it, bestConfigGameName) }
         return container
     }
 

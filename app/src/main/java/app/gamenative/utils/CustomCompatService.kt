@@ -1,0 +1,274 @@
+package app.gamenative.utils
+
+import android.content.Context
+import app.gamenative.PluviaApp
+import app.gamenative.PrefManager
+import app.gamenative.inputcontrols.ControlProfileService
+import com.winlator.container.Container
+import com.winlator.inputcontrols.InputControlsManager
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
+import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONObject
+import timber.log.Timber
+
+/**
+ * A user-chosen compatibility service (Settings > Emulation) checked before GameNative's for known
+ * configs. Reports are per device and keyed by Steam appid:
+ * `/api/apps`, `/api/app/<appid>`, `/api/devices`.
+ */
+object CustomCompatService {
+    private const val TAG = "CustomCompatService"
+    private const val INDEX_TTL_MS = 10 * 60 * 1000L
+
+    /** Container extras holding the chosen report's comment, shown once on the next launch. */
+    const val EXTRA_NOTE = "knownConfigNote"
+    const val EXTRA_NOTE_DEVICE = "knownConfigNoteDevice"
+    const val EXTRA_NOTE_SHOWN = "knownConfigNoteShown"
+
+    // Container creation waits on this synchronously, so keep it short.
+    private val http by lazy { Net.http.newBuilder().callTimeout(10, TimeUnit.SECONDS).build() }
+
+    data class Device(
+        val id: Int,
+        val name: String,
+        val manufacturer: String,
+        val model: String,
+        val gpu: String,
+    ) {
+        val label: String get() = listOf(name, "$manufacturer $model".trim()).filter { it.isNotBlank() }.joinToString(" — ")
+    }
+
+    data class Report(
+        val id: Int,
+        val current: Boolean,
+        val comment: String?,
+        val deviceId: Int,
+        val deviceName: String,
+        val deviceGpu: String,
+        val emulatorName: String,
+        val config: String?,
+        val controllerConfig: Any?,
+    )
+
+    data class KnownConfig(
+        val bestConfig: JsonObject,
+        val controllerConfig: JSONObject?,
+        val report: Report,
+    )
+
+    private data class AppsIndex(val fetchedAt: Long, val devicesByApp: Map<Int, Set<Int>>)
+
+    private val indexCache = ConcurrentHashMap<String, AppsIndex>()
+    private val configCache = ConcurrentHashMap<String, KnownConfig>()
+
+    /** Keys from a container export that aren't container settings. */
+    private val NON_CONFIG_KEYS = listOf("id", "name", "installPath", "drives", "sessionMetadata", "configSource")
+
+    fun normalizeBase(url: String): String = url.trim().trimEnd('/')
+
+    val isConfigured: Boolean
+        get() = normalizeBase(PrefManager.customCompatServiceUrl).isNotEmpty() && PrefManager.customCompatDeviceId > 0
+
+    /** Part of [BestConfigService]'s cache key, so a settings change isn't masked by a cached answer. */
+    fun cacheKeyPart(): String =
+        if (isConfigured) "${normalizeBase(PrefManager.customCompatServiceUrl)}#${PrefManager.customCompatDeviceId}" else ""
+
+    fun clearCaches() {
+        indexCache.clear()
+        configCache.clear()
+    }
+
+    private fun getJson(url: String): JSONObject? {
+        val request = Request.Builder().url(url).get().header("Accept", "application/json").build()
+        http.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                Timber.tag(TAG).w("GET $url failed - HTTP ${response.code}")
+                return null
+            }
+            return JSONObject(response.body?.string() ?: return null)
+        }
+    }
+
+    suspend fun fetchDevices(baseUrl: String): List<Device>? = withContext(Dispatchers.IO) {
+        val base = normalizeBase(baseUrl)
+        if (base.isEmpty()) return@withContext null
+        try {
+            val array = getJson("$base/api/devices")?.optJSONArray("devices") ?: return@withContext null
+            (0 until array.length()).mapNotNull { i ->
+                val d = array.optJSONObject(i) ?: return@mapNotNull null
+                val id = d.optInt("id", 0).takeIf { it > 0 } ?: return@mapNotNull null
+                Device(
+                    id = id,
+                    name = d.optString("name"),
+                    manufacturer = d.optString("manufacturer"),
+                    model = d.optString("model"),
+                    gpu = d.optString("gpu"),
+                )
+            }
+        } catch (e: Exception) {
+            Timber.tag(TAG).w(e, "Failed to fetch devices from $base")
+            null
+        }
+    }
+
+    private fun appsIndex(base: String): AppsIndex? {
+        indexCache[base]?.takeIf { System.currentTimeMillis() - it.fetchedAt < INDEX_TTL_MS }?.let { return it }
+        val apps = getJson("$base/api/apps")?.optJSONArray("apps") ?: return null
+        val map = HashMap<Int, Set<Int>>()
+        for (i in 0 until apps.length()) {
+            val app = apps.optJSONObject(i) ?: continue
+            val appId = app.optInt("appid", 0).takeIf { it > 0 } ?: continue
+            val devices = app.optJSONArray("devices") ?: JSONArray()
+            map[appId] = (0 until devices.length()).mapNotNullTo(HashSet()) { j ->
+                devices.optJSONObject(j)?.optJSONObject("device")?.optInt("id", 0)?.takeIf { it > 0 }
+            }
+        }
+        return AppsIndex(System.currentTimeMillis(), map).also { indexCache[base] = it }
+    }
+
+    internal fun parseReports(appJson: JSONObject): List<Report> {
+        val reports = appJson.optJSONArray("reports") ?: return emptyList()
+        return (0 until reports.length()).mapNotNull { i ->
+            val r = reports.optJSONObject(i) ?: return@mapNotNull null
+            val device = r.optJSONObject("device")
+            Report(
+                id = r.optInt("id", 0),
+                current = r.optBoolean("current", false),
+                comment = r.optString("comment").takeIf { !r.isNull("comment") && it.isNotBlank() },
+                deviceId = device?.optInt("id", 0) ?: 0,
+                deviceName = device?.optString("name").orEmpty(),
+                deviceGpu = device?.optString("gpu").orEmpty(),
+                emulatorName = r.optJSONObject("emulator")?.optString("name").orEmpty(),
+                config = r.opt("config").takeIf { !r.isNull("config") }?.toString(),
+                controllerConfig = r.opt("controllerConfig").takeIf { !r.isNull("controllerConfig") },
+            )
+        }
+    }
+
+    /** The newest current GameNative report with a config for [deviceId]. */
+    internal fun selectReport(reports: List<Report>, deviceId: Int): Report? =
+        reports
+            .filter {
+                it.deviceId == deviceId &&
+                    it.current &&
+                    it.emulatorName.equals("GameNative", ignoreCase = true) &&
+                    !it.config.isNullOrBlank()
+            }
+            .maxByOrNull { it.id }
+
+    /** [Report.config] is a JSON document stored as a string; returns it without non-settings keys. */
+    internal fun parseConfig(config: String): JsonObject {
+        val parsed = Json.parseToJsonElement(config).jsonObject
+        return JsonObject(parsed - NON_CONFIG_KEYS.toSet())
+    }
+
+    internal fun parseControllerConfig(value: Any?): JSONObject? = when (value) {
+        null -> null
+        is JSONObject -> value
+        is String -> value.takeIf { it.isNotBlank() }?.let { JSONObject(it.removePrefix("\uFEFF")) }
+        else -> null
+    }
+
+    /** The selected device's known config for [steamAppId], or null when there's none (or it isn't set up). */
+    suspend fun fetchKnownConfig(steamAppId: Int): KnownConfig? = withContext(Dispatchers.IO) {
+        if (!isConfigured || steamAppId <= 0) return@withContext null
+        val base = normalizeBase(PrefManager.customCompatServiceUrl)
+        val deviceId = PrefManager.customCompatDeviceId
+        val key = "$base#$deviceId#$steamAppId"
+        configCache[key]?.let { return@withContext it }
+        try {
+            val index = appsIndex(base)
+            if (index != null && index.devicesByApp[steamAppId]?.contains(deviceId) != true) {
+                Timber.tag(TAG).d("No report for app $steamAppId on device $deviceId")
+                return@withContext null
+            }
+            val appJson = getJson("$base/api/app/$steamAppId") ?: return@withContext null
+            val report = selectReport(parseReports(appJson), deviceId) ?: run {
+                Timber.tag(TAG).d("No current GameNative config for app $steamAppId on device $deviceId")
+                return@withContext null
+            }
+            val controller = try {
+                parseControllerConfig(report.controllerConfig)
+            } catch (e: Exception) {
+                Timber.tag(TAG).w(e, "Ignoring unreadable controllerConfig in report ${report.id}")
+                null
+            }
+            val result = KnownConfig(parseConfig(report.config!!), controller, report)
+            Timber.tag(TAG).i("Using report ${report.id} (${report.deviceName}) for app $steamAppId")
+            configCache[key] = result
+            result
+        } catch (e: Exception) {
+            Timber.tag(TAG).w(e, "Failed to fetch known config for app $steamAppId")
+            null
+        }
+    }
+
+    /**
+     * Records [comment] for the next launch, or clears a previous one when null. Does not save the container.
+     */
+    fun putReportNote(container: Container, comment: String?, deviceName: String?) {
+        if (comment.isNullOrBlank()) {
+            container.putExtra(EXTRA_NOTE, null)
+            container.putExtra(EXTRA_NOTE_DEVICE, null)
+            container.putExtra(EXTRA_NOTE_SHOWN, null)
+        } else {
+            container.putExtra(EXTRA_NOTE, comment)
+            container.putExtra(EXTRA_NOTE_DEVICE, deviceName.orEmpty())
+            container.putExtra(EXTRA_NOTE_SHOWN, "0")
+        }
+    }
+
+    /** The note to show before this launch, marking it shown; null when there's none pending. */
+    fun takePendingNote(container: Container): Pair<String, String>? {
+        val note = container.getExtra(EXTRA_NOTE, "")
+        if (note.isBlank() || container.getExtra(EXTRA_NOTE_SHOWN, "0") == "1") return null
+        container.putExtra(EXTRA_NOTE_SHOWN, "1")
+        container.saveData()
+        return note to container.getExtra(EXTRA_NOTE_DEVICE, "")
+    }
+
+    /**
+     * Follow-up once [response]'s config is on [container]: records (or clears) the report's note and
+     * applies its control profile. Returns false only when a control profile was there but failed to apply.
+     */
+    fun afterKnownConfigApplied(
+        context: Context,
+        container: Container,
+        response: BestConfigService.BestConfigResponse,
+        gameName: String,
+    ): Boolean {
+        putReportNote(container, response.reportComment.takeIf { response.isCustom }, response.reportDeviceName)
+        container.saveData()
+        val icp = response.controllerConfig?.takeIf { response.isCustom } ?: return true
+        return applyControllerConfig(context, container, icp, gameName)
+    }
+
+    /**
+     * Installs [icp] as a library control profile named after the game (replacing an earlier one of
+     * that name) and applies it to [container]. Returns false on failure.
+     */
+    fun applyControllerConfig(context: Context, container: Container, icp: JSONObject, gameName: String): Boolean =
+        try {
+            val manager = PluviaApp.inputControlsManager ?: InputControlsManager(context)
+            val name = InputControlsManager.normalizeProfileName("$gameName (community)")
+            manager.getProfiles(false)
+                .filter { it.isListed && it.name.equals(name, ignoreCase = true) }
+                .forEach { manager.removeProfile(it) }
+            val json = JSONObject(icp.toString()).put("name", name)
+            ControlProfileService.validate(json)
+            val installed = ControlProfileService.installImported(manager, ControlProfileService.preview(json))
+            ControlProfileService.applyProfile(context, container, manager, installed)
+            Timber.tag(TAG).i("Applied community control profile '$name' to ${container.id}")
+            true
+        } catch (e: Exception) {
+            Timber.tag(TAG).w(e, "Failed to apply controller config to ${container.id}")
+            false
+        }
+}
