@@ -12,6 +12,7 @@ import app.gamenative.db.dao.LibraryPlayHistoryDao
 import app.gamenative.db.dao.SteamAppDao
 import app.gamenative.events.AndroidEvent
 import app.gamenative.service.SteamService
+import app.gamenative.utils.CustomCompatService
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlin.math.roundToInt
@@ -157,6 +158,20 @@ class MinimalLibraryViewModel @Inject constructor(
     }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), MinimalLibraryContent.Empty)
+
+    private val _compatRatings = MutableStateFlow<Map<Int, CompatRating>>(emptyMap())
+
+    /** appId -> the custom compat service's rating for the user's device; empty when it isn't set up. */
+    val compatRatings: StateFlow<Map<Int, CompatRating>> = _compatRatings.asStateFlow()
+
+    /** Re-reads [compatRatings]; the service caches its index for 10 minutes, so this is cheap. */
+    fun refreshCompatRatings() {
+        viewModelScope.launch {
+            _compatRatings.value = CustomCompatService.fetchDeviceRatings()
+                .mapNotNull { (appId, rating) -> CompatRating.fromRating(rating)?.let { appId to it } }
+                .toMap()
+        }
+    }
 
     private val capsuleCache = LruCache<Int, String>(32)
     private var progressJob: Job? = null

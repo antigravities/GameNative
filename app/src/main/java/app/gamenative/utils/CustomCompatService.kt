@@ -63,7 +63,12 @@ object CustomCompatService {
         val report: Report,
     )
 
-    private data class AppsIndex(val fetchedAt: Long, val devicesByApp: Map<Int, Set<Int>>)
+    internal data class AppsIndex(
+        val fetchedAt: Long,
+        val devicesByApp: Map<Int, Set<Int>>,
+        /** appid -> deviceId -> rating (1 broken, 2 boots, 3 playable, 4 perfect). */
+        val ratingsByApp: Map<Int, Map<Int, Int>> = emptyMap(),
+    )
 
     private val indexCache = ConcurrentHashMap<String, AppsIndex>()
     private val configCache = ConcurrentHashMap<String, KnownConfig>()
@@ -121,16 +126,50 @@ object CustomCompatService {
     private fun appsIndex(base: String): AppsIndex? {
         indexCache[base]?.takeIf { System.currentTimeMillis() - it.fetchedAt < INDEX_TTL_MS }?.let { return it }
         val apps = getJson("$base/api/apps")?.optJSONArray("apps") ?: return null
-        val map = HashMap<Int, Set<Int>>()
+        return parseAppsIndex(apps).also { indexCache[base] = it }
+    }
+
+    /** `/api/apps`'s `apps` array: which devices have reports per app, and each device's 1–4 rating. */
+    internal fun parseAppsIndex(apps: JSONArray, fetchedAt: Long = System.currentTimeMillis()): AppsIndex {
+        val devicesByApp = HashMap<Int, Set<Int>>()
+        val ratingsByApp = HashMap<Int, Map<Int, Int>>()
         for (i in 0 until apps.length()) {
             val app = apps.optJSONObject(i) ?: continue
             val appId = app.optInt("appid", 0).takeIf { it > 0 } ?: continue
             val devices = app.optJSONArray("devices") ?: JSONArray()
-            map[appId] = (0 until devices.length()).mapNotNullTo(HashSet()) { j ->
-                devices.optJSONObject(j)?.optJSONObject("device")?.optInt("id", 0)?.takeIf { it > 0 }
+            val ids = HashSet<Int>()
+            val ratings = HashMap<Int, Int>()
+            // Device ids whose rating came from a GameNative entry; those win over other emulators'.
+            val fromGameNative = HashSet<Int>()
+            for (j in 0 until devices.length()) {
+                val entry = devices.optJSONObject(j) ?: continue
+                val deviceId = entry.optJSONObject("device")?.optInt("id", 0)?.takeIf { it > 0 } ?: continue
+                ids += deviceId
+                val rating = entry.optInt("rating", 0).takeIf { it in 1..4 } ?: continue
+                val isGameNative = entry.optJSONObject("emulator")?.optString("name")
+                    ?.equals("GameNative", ignoreCase = true) == true
+                if (deviceId in fromGameNative && !isGameNative) continue
+                ratings[deviceId] = rating
+                if (isGameNative) fromGameNative += deviceId
             }
+            devicesByApp[appId] = ids
+            if (ratings.isNotEmpty()) ratingsByApp[appId] = ratings
         }
-        return AppsIndex(System.currentTimeMillis(), map).also { indexCache[base] = it }
+        return AppsIndex(fetchedAt, devicesByApp, ratingsByApp)
+    }
+
+    /** appid -> 1–4 rating for the configured device; empty when not set up or unreachable. */
+    suspend fun fetchDeviceRatings(): Map<Int, Int> = withContext(Dispatchers.IO) {
+        if (!isConfigured) return@withContext emptyMap()
+        val base = normalizeBase(PrefManager.customCompatServiceUrl)
+        val deviceId = PrefManager.customCompatDeviceId
+        try {
+            val index = appsIndex(base) ?: return@withContext emptyMap()
+            index.ratingsByApp.mapNotNull { (appId, byDevice) -> byDevice[deviceId]?.let { appId to it } }.toMap()
+        } catch (e: Exception) {
+            Timber.tag(TAG).w(e, "Failed to fetch ratings from $base")
+            emptyMap()
+        }
     }
 
     internal fun parseReports(appJson: JSONObject): List<Report> {
