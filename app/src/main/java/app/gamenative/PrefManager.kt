@@ -2147,6 +2147,22 @@ object PrefManager {
         get() = getPref(CUSTOM_COMPAT_DEVICE_LABEL, "")
         set(value) = setPref(CUSTOM_COMPAT_DEVICE_LABEL, value)
 
+    // That service's API key for publishing reports (blank = can't publish); stored encrypted
+    private val CUSTOM_COMPAT_API_KEY_ENC = byteArrayPreferencesKey("custom_compat_api_key_enc")
+    var customCompatApiKey: String
+        get() {
+            val encrypted = getPref(CUSTOM_COMPAT_API_KEY_ENC, ByteArray(0))
+            if (encrypted.isEmpty()) return ""
+            return runCatching { String(Crypto.decrypt(encrypted)) }.getOrDefault("")
+        }
+        set(value) {
+            if (value.isEmpty()) {
+                removePref(CUSTOM_COMPAT_API_KEY_ENC)
+            } else {
+                setPref(CUSTOM_COMPAT_API_KEY_ENC, Crypto.encrypt(value.toByteArray()))
+            }
+        }
+
     // Game compatibility cache (JSON string)
     private val GAME_COMPATIBILITY_CACHE = stringPreferencesKey("game_compatibility_cache")
     var gameCompatibilityCache: String
