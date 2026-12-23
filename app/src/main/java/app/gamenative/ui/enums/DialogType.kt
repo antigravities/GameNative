@@ -43,6 +43,7 @@ enum class DialogType(val icon: ImageVector? = null, val defaultFocus: DialogDef
     EXECUTABLE_NOT_FOUND,
     WORKSHOP_UPDATE_PROMPT(defaultFocus = DialogDefaultFocus.Confirm),
     STEAM_UPDATE_PROMPT(defaultFocus = DialogDefaultFocus.Confirm),
+    KNOWN_CONFIG_NOTE(defaultFocus = DialogDefaultFocus.Confirm),
 
     NONE,
 

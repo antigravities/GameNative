@@ -158,6 +158,7 @@ import app.gamenative.ui.util.UiSoundCues
 import app.gamenative.ui.util.UiSoundLifecycle
 import app.gamenative.utils.BestConfigService
 import app.gamenative.utils.ContainerUtils
+import app.gamenative.utils.CustomCompatService
 import app.gamenative.utils.DebugReportUtils
 import app.gamenative.utils.DebugRunParamsHolder
 import app.gamenative.utils.HardwareUtils
@@ -217,6 +218,9 @@ private var workshopUpdateDeferred: CompletableDeferred<Boolean>? = null
 
 /** Used to suspend preLaunchApp while the user decides on a pending update for a real-Steam launch. */
 private var steamUpdateDeferred: CompletableDeferred<Boolean>? = null
+
+// Resumes the launch a KNOWN_CONFIG_NOTE dialog paused
+private var pendingKnownConfigNoteLaunch: (() -> Unit)? = null
 
 /** Valve Windows client tree (build 1788652215, 2026-09-03) + headless steam.exe for Real Steam mode; see extractSteamFiles. */
 const val REAL_STEAM_CLIENT_ARCHIVE = "steamhost-20261214.tzst"
@@ -1225,6 +1229,22 @@ fun PluviaMain(
             }
             onDismissRequest = {
                 msgDialogState = MessageDialogState(false)
+            }
+        }
+
+        DialogType.KNOWN_CONFIG_NOTE -> {
+            onConfirmClick = {
+                msgDialogState = MessageDialogState(false)
+                pendingKnownConfigNoteLaunch?.invoke()
+                pendingKnownConfigNoteLaunch = null
+            }
+            onDismissClick = {
+                msgDialogState = MessageDialogState(false)
+                pendingKnownConfigNoteLaunch = null
+            }
+            onDismissRequest = {
+                msgDialogState = MessageDialogState(false)
+                pendingKnownConfigNoteLaunch = null
             }
         }
 
@@ -2722,7 +2742,41 @@ fun preLaunchApp(
     isOffline: Boolean = false,
     bootToContainer: Boolean = false,
 ) {
-    if (retryCount == 0) UiSoundCues.launch()
+    if (retryCount == 0) {
+        // A custom-service report's note, shown once before the first launch after it was applied
+        val note = runCatching {
+            if (ContainerUtils.hasContainer(context, appId)) {
+                CustomCompatService.takePendingNote(ContainerUtils.getContainer(context, appId))
+            } else {
+                null
+            }
+        }.onFailure { Timber.w(it, "Reading known-config note for $appId failed") }.getOrNull()
+        if (note != null) {
+            pendingKnownConfigNoteLaunch = {
+                preLaunchApp(
+                    context, appId, ignorePendingOperations, preferredSave, eaPreferredSave, rockstarPreferredSave,
+                    ubisoftPreferredSave, useTemporaryOverride, skipCloudSync, setLoadingDialogVisible, setLoadingProgress,
+                    setLoadingMessage, setMessageDialogState, onSuccess, retryCount, isOffline, bootToContainer,
+                )
+            }
+            setMessageDialogState(
+                MessageDialogState(
+                    visible = true,
+                    type = DialogType.KNOWN_CONFIG_NOTE,
+                    title = if (note.second.isNotBlank()) {
+                        context.getString(R.string.custom_compat_note_title_device, note.second)
+                    } else {
+                        context.getString(R.string.custom_compat_note_title)
+                    },
+                    message = note.first,
+                    confirmBtnText = context.getString(R.string.custom_compat_note_continue),
+                    dismissBtnText = context.getString(R.string.cancel),
+                ),
+            )
+            return
+        }
+        UiSoundCues.launch()
+    }
     setLoadingDialogVisible(true)
     // TODO: add a way to cancel
     // TODO: add fail conditions

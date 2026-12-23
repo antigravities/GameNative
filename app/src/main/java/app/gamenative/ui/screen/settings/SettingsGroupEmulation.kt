@@ -3,8 +3,10 @@ package app.gamenative.ui.screen.settings
 import android.content.res.Configuration
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
@@ -15,6 +17,7 @@ import app.gamenative.PrefManager
 import app.gamenative.R
 import app.gamenative.ui.component.dialog.Box64PresetsDialog
 import app.gamenative.ui.component.dialog.ContainerConfigDialog
+import app.gamenative.ui.component.dialog.CustomCompatServiceDialog
 import app.gamenative.ui.component.dialog.FEXCorePresetsDialog
 import app.gamenative.ui.component.dialog.OrientationDialog
 import app.gamenative.ui.theme.PluviaTheme
@@ -102,6 +105,26 @@ fun SettingsGroupEmulation() {
                 PrefManager.autoApplyKnownConfig = it
             },
         )
+        var showCustomCompatDialog by rememberSaveable { mutableStateOf(false) }
+        var customCompatSummary by remember { mutableStateOf("") }
+        val customCompatOff = stringResource(R.string.custom_compat_off)
+        LaunchedEffect(showCustomCompatDialog) {
+            if (!showCustomCompatDialog) {
+                val url = PrefManager.customCompatServiceUrl
+                customCompatSummary = if (url.isBlank() || PrefManager.customCompatDeviceId <= 0) {
+                    customCompatOff
+                } else {
+                    "$url — ${PrefManager.customCompatDeviceLabel}"
+                }
+            }
+        }
+        SettingsMenuLink(
+            colors = settingsTileColors(),
+            title = { Text(text = stringResource(R.string.custom_compat_title)) },
+            subtitle = { Text(text = customCompatSummary) },
+            onClick = { showCustomCompatDialog = true },
+        )
+        CustomCompatServiceDialog(open = showCustomCompatDialog, onDismiss = { showCustomCompatDialog = false })
         var fexCodeMapUploadEnabled by rememberSaveable { mutableStateOf(PrefManager.fexCodeMapUploadEnabled) }
         var fexCodeCacheUseEnabled by rememberSaveable { mutableStateOf(PrefManager.fexCodeCacheUseEnabled) }
         SettingsSwitch(

@@ -8,6 +8,7 @@ import app.gamenative.BuildConfig
 import app.gamenative.MainActivity
 import app.gamenative.PrefManager
 import app.gamenative.R
+import app.gamenative.data.GameSource
 import com.winlator.box86_64.Box86_64PresetManager
 import com.winlator.container.Container
 import com.winlator.container.ContainerData
@@ -44,6 +45,11 @@ object BestConfigService {
     // In-memory cache keyed by "${gameName}_${gpuName}"
     private val cache = ConcurrentHashMap<String, BestConfigResponse>()
 
+    const val SOURCE_GAMENATIVE = "gamenative"
+    const val SOURCE_CUSTOM = "custom"
+
+    fun clearCache() = cache.clear()
+
     /**
      * Data class for API response.
      */
@@ -53,7 +59,16 @@ object BestConfigService {
         val matchedGpu: String, // empty when the server sends null (overlay-only answer)
         val matchedDeviceId: Int?,
         val matchedStore: String,
+        /** .icp control profile from a [CustomCompatService] report, if it carried one. */
+        val controllerConfig: JSONObject? = null,
+        /** "custom" when the answer came from [CustomCompatService], else "gamenative". */
+        val source: String = SOURCE_GAMENATIVE,
+        /** The custom report's comment, shown once on the next launch. */
+        val reportComment: String? = null,
+        val reportDeviceName: String? = null,
     ) {
+        val isCustom: Boolean get() = source == SOURCE_CUSTOM
+
         fun toMatch() = BestConfigMatch(matchType, matchedDeviceId?.takeIf { it > 0 }, matchedGpu.takeIf { it.isNotBlank() && it != "null" })
     }
 
@@ -103,19 +118,40 @@ object BestConfigService {
     /**
      * Fetches best configuration for a game.
      * Returns cached response if available, otherwise makes API call.
+     * With [steamAppId], the user's [CustomCompatService] is asked first; GameNative's API is
+     * used only when it has no config for the game.
      */
     suspend fun fetchBestConfig(
         context: Context,
         gameName: String,
         gpuName: String,
         gameStore: String,
+        steamAppId: Int? = null,
     ): BestConfigResponse? = withContext(Dispatchers.IO) {
-        val cacheKey = "${gameName}_${gpuName}_${gameStore}"
+        val cacheKey = "${gameName}_${gpuName}_${gameStore}_${steamAppId ?: ""}_${CustomCompatService.cacheKeyPart()}"
 
         // Check cache first
         cache[cacheKey]?.let {
             Timber.tag("BestConfigService").d("Using cached config for $cacheKey")
             return@withContext it
+        }
+
+        if (steamAppId != null) {
+            CustomCompatService.fetchKnownConfig(steamAppId)?.let { known ->
+                val response = BestConfigResponse(
+                    bestConfig = known.bestConfig,
+                    matchType = "exact_gpu_match",
+                    matchedGpu = known.report.deviceGpu,
+                    matchedDeviceId = null,
+                    matchedStore = GameSource.STEAM.name,
+                    controllerConfig = known.controllerConfig,
+                    source = SOURCE_CUSTOM,
+                    reportComment = known.report.comment,
+                    reportDeviceName = known.report.deviceName,
+                )
+                cache[cacheKey] = response
+                return@withContext response
+            }
         }
 
         try {
