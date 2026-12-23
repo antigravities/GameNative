@@ -51,6 +51,8 @@ public class ExternalControllerBinding {
             controllerBindingJSONObject.put("binding", getBinding().name());
             if (!bindingCombo.isSingleBinding()) {
                 bindingCombo.writeToJsonObject(controllerBindingJSONObject);
+            } else {
+                bindingCombo.writeStickStrength(controllerBindingJSONObject);
             }
             return controllerBindingJSONObject;
         } catch (JSONException e) {

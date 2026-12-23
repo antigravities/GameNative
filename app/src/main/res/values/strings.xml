@@ -3556,6 +3556,8 @@
     <string name="binding_mode_simultaneous">Simultaneous</string>
     <string name="binding_mode_sequence">Sequence</string>
     <string name="binding_sequence_delay_ms">Sequence delay (ms)</string>
+    <string name="binding_stick_strength">Stick strength</string>
+    <string name="binding_stick_strength_description">How far this button pushes the stick</string>
     <string name="binding_sequence_current_format">%1$s (%2$d ms)</string>
     <string name="xr_windows_vr_toggle">Run as VR app (experimental)</string>
     <string name="xr_windows_vr_toggle_desc">For native VR titles such as Beat Saber. Needs arm64ec Wine, DXVK and D3D11. Other games keep the flat immersive screen.</string>
