@@ -43,6 +43,8 @@ class PhysicalControllerHandler(
 ) {
     private data class PhysicalInputSource(val deviceId: Int, val keyCode: Int)
 
+    private data class DigitalStickKey(val source: PhysicalInputSource, val binding: Binding)
+
     private data class MouseMoveSource(
         val deviceId: Int,
         val keyCode: Int,
@@ -115,6 +117,9 @@ class PhysicalControllerHandler(
     private val activeSequenceBindings = mutableMapOf<Binding, Int>()
     private val activeSequenceGyroSources = mutableSetOf<PhysicalInputSource>()
     private val activeGyroModifierSources = mutableSetOf<PhysicalInputSource>()
+
+    // Buttons currently holding a stick direction, with their signed deflection; insertion order = press order.
+    private val heldDigitalStick = LinkedHashMap<DigitalStickKey, Float>()
 
     // Tracks whether SHOW_KEYBOARD is currently held, so onShowKeyboard fires once per press (rising edge only)
     private var showKeyboardPressed = false
@@ -192,6 +197,7 @@ class PhysicalControllerHandler(
         clearScrollRepeats()
         closeRadialMenuIfOpen(commit = false)
         activeSequenceTriggerBindings.clear()
+        heldDigitalStick.clear()
         sendGamepadState()
         bindingCache.clear()
         this.profile = profile
@@ -211,6 +217,7 @@ class PhysicalControllerHandler(
         clearMouseMoveContributions()
         clearScrollRepeats()
         activeSequenceTriggerBindings.clear()
+        heldDigitalStick.clear()
         showKeyboardPressed = false
         closeRadialMenuIfOpen(commit = false)
         sendGamepadState()
@@ -224,6 +231,7 @@ class PhysicalControllerHandler(
         releaseActiveBindings(activeTriggerBindings, deviceId, fromMotion = true)
         releaseActiveAxes(deviceId = deviceId)
         releaseGyroModifierSources(deviceId)
+        heldDigitalStick.keys.removeAll { it.source.deviceId == deviceId }
         mouseMoveContributions.keys.removeAll { it.deviceId == deviceId }
         recalculateMouseMoveOffset()
         sendGamepadState()
@@ -773,7 +781,7 @@ class PhysicalControllerHandler(
                 handleInputEvent(
                     binding,
                     true,
-                    offset,
+                    pressOffset(binding, bindingCombo, offset, fromMotion),
                     fromMotion,
                     sourceKeyCode,
                     sourceDeviceId,
@@ -836,7 +844,7 @@ class PhysicalControllerHandler(
                 handleInputEvent(
                     binding,
                     true,
-                    offset,
+                    pressOffset(binding, bindingCombo, offset, fromMotion),
                     fromMotion,
                     sourceKeyCode,
                     sourceDeviceId,
@@ -977,16 +985,16 @@ class PhysicalControllerHandler(
                 else {
                     when (binding) {
                         Binding.GAMEPAD_LEFT_THUMB_UP, Binding.GAMEPAD_LEFT_THUMB_DOWN -> {
-                            state.thumbLY = mixedStickValue(binding, isActionDown, offset, sourceKeyCode)
+                            state.thumbLY = stickAxisValue(binding, isActionDown, offset, fromMotion, sourceKeyCode, sourceDeviceId)
                         }
                         Binding.GAMEPAD_LEFT_THUMB_LEFT, Binding.GAMEPAD_LEFT_THUMB_RIGHT -> {
-                            state.thumbLX = mixedStickValue(binding, isActionDown, offset, sourceKeyCode)
+                            state.thumbLX = stickAxisValue(binding, isActionDown, offset, fromMotion, sourceKeyCode, sourceDeviceId)
                         }
                         Binding.GAMEPAD_RIGHT_THUMB_UP, Binding.GAMEPAD_RIGHT_THUMB_DOWN -> {
-                            state.thumbRY = mixedStickValue(binding, isActionDown, offset, sourceKeyCode)
+                            state.thumbRY = stickAxisValue(binding, isActionDown, offset, fromMotion, sourceKeyCode, sourceDeviceId)
                         }
                         Binding.GAMEPAD_RIGHT_THUMB_LEFT, Binding.GAMEPAD_RIGHT_THUMB_RIGHT -> {
-                            state.thumbRX = mixedStickValue(binding, isActionDown, offset, sourceKeyCode)
+                            state.thumbRX = stickAxisValue(binding, isActionDown, offset, fromMotion, sourceKeyCode, sourceDeviceId)
                         }
                         Binding.GAMEPAD_DPAD_UP  -> {
                             state.dpad[0] = isActionDown
@@ -1093,6 +1101,66 @@ class PhysicalControllerHandler(
         }
         return PhysicalInputSource(resolvedDeviceId, sourceKeyCode)
     }
+
+    /**
+     * Stick value for one direction binding. Motion sources pass straight through. Digital sources
+     * (buttons) are tracked so that releasing one button falls back to another still held on the
+     * same axis instead of re-centering the stick under it.
+     */
+    private fun stickAxisValue(
+        binding: Binding,
+        isActionDown: Boolean,
+        offset: Float,
+        fromMotion: Boolean,
+        sourceKeyCode: Int,
+        sourceDeviceId: Int,
+    ): Float {
+        if (fromMotion) return mixedStickValue(binding, isActionDown, offset, sourceKeyCode)
+        val key = DigitalStickKey(PhysicalInputSource(sourceDeviceId, sourceKeyCode), binding)
+        // Remove first so a re-press moves to the end: the most recent hold wins.
+        heldDigitalStick.remove(key)
+        if (isActionDown) {
+            heldDigitalStick[key] = offset
+            return mixedStickValue(binding, true, offset, sourceKeyCode)
+        }
+        val axis = stickAxisOf(binding)
+        var fallback: Map.Entry<DigitalStickKey, Float>? = null
+        for (entry in heldDigitalStick.entries) {
+            if (stickAxisOf(entry.key.binding) == axis) fallback = entry
+        }
+        if (fallback != null) {
+            return mixedStickValue(fallback.key.binding, true, fallback.value, fallback.key.source.keyCode)
+        }
+        // Unknown source key code so the mixer re-centers instead of matching a d-pad key's direction.
+        return mixedStickValue(binding, false, 0f, KeyEvent.KEYCODE_UNKNOWN)
+    }
+
+    /** Groups the two directions of one stick axis: 0 = LY, 1 = LX, 2 = RY, 3 = RX. */
+    private fun stickAxisOf(binding: Binding): Int = when (binding) {
+        Binding.GAMEPAD_LEFT_THUMB_UP, Binding.GAMEPAD_LEFT_THUMB_DOWN -> 0
+        Binding.GAMEPAD_LEFT_THUMB_LEFT, Binding.GAMEPAD_LEFT_THUMB_RIGHT -> 1
+        Binding.GAMEPAD_RIGHT_THUMB_UP, Binding.GAMEPAD_RIGHT_THUMB_DOWN -> 2
+        Binding.GAMEPAD_RIGHT_THUMB_LEFT, Binding.GAMEPAD_RIGHT_THUMB_RIGHT -> 3
+        else -> -1
+    }
+
+    /** Signed full-or-partial deflection for a button driving a stick direction: up/left negative. */
+    private fun digitalStickOffset(binding: Binding, strength: Float): Float = when (binding) {
+        Binding.GAMEPAD_LEFT_THUMB_UP,
+        Binding.GAMEPAD_LEFT_THUMB_LEFT,
+        Binding.GAMEPAD_RIGHT_THUMB_UP,
+        Binding.GAMEPAD_RIGHT_THUMB_LEFT,
+        -> -strength
+        else -> strength
+    }
+
+    /** The offset a combo member is pressed with: digital sources give stick directions a deflection. */
+    private fun pressOffset(binding: Binding, bindingCombo: BindingCombo, offset: Float, fromMotion: Boolean): Float =
+        if (!fromMotion && BindingCombo.isStickDirection(binding)) {
+            digitalStickOffset(binding, bindingCombo.stickStrength)
+        } else {
+            offset
+        }
 
     // A null check rather than ?. with ?:, which would box the Float.
     private fun mixedStickValue(binding: Binding, isActionDown: Boolean, offset: Float, sourceKeyCode: Int): Float {

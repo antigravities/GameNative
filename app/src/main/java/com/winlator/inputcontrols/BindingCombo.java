@@ -18,12 +18,18 @@ public final class BindingCombo {
     public static final int DEFAULT_SEQUENCE_DELAY_MS = 150;
     public static final int MIN_SEQUENCE_DELAY_MS = 80;
     public static final int MAX_SEQUENCE_DELAY_MS = 1000;
+    /** How far a digital (button) source pushes a stick-direction binding, as a fraction of full deflection. */
+    public static final float DEFAULT_STICK_STRENGTH = 1.0f;
+    public static final float MIN_STICK_STRENGTH = 0.1f;
+    public static final float MAX_STICK_STRENGTH = 1.0f;
+    private static final String KEY_STICK_STRENGTH = "stickStrength";
     private static final BindingCombo NONE = new BindingCombo(Collections.emptyList(), Mode.SIMULTANEOUS, DEFAULT_SEQUENCE_DELAY_MS);
 
     private final List<Binding> bindings;
     private final Mode mode;
     private final int sequenceDelayMs;
     private final List<Binding> heldUpdateBindings;
+    private final float stickStrength;
 
     public enum Mode {
         SIMULTANEOUS("simultaneous"),
@@ -45,6 +51,11 @@ public final class BindingCombo {
     }
 
     private BindingCombo(List<Binding> bindings, Mode mode, int sequenceDelayMs) {
+        this(bindings, mode, sequenceDelayMs, DEFAULT_STICK_STRENGTH);
+    }
+
+    private BindingCombo(List<Binding> bindings, Mode mode, int sequenceDelayMs, float stickStrength) {
+        this.stickStrength = normalizeStickStrength(stickStrength);
         this.bindings = Collections.unmodifiableList(bindings);
         this.mode = bindings.size() > 1 && mode != null ? mode : Mode.SIMULTANEOUS;
         this.sequenceDelayMs = this.mode == Mode.SEQUENCE
@@ -103,8 +114,10 @@ public final class BindingCombo {
         if (value instanceof JSONObject) {
             JSONObject object = (JSONObject)value;
             JSONArray bindings = object.optJSONArray("bindings");
+            float stickStrength = (float)object.optDouble(KEY_STICK_STRENGTH, DEFAULT_STICK_STRENGTH);
             if (bindings == null) {
-                return of(Binding.fromString(object.optString("binding", Binding.NONE.name())));
+                return of(Binding.fromString(object.optString("binding", Binding.NONE.name())))
+                        .withStickStrength(stickStrength);
             }
             return fromJsonArray(
                     bindings,
@@ -116,7 +129,7 @@ public final class BindingCombo {
                             object.optInt(
                                     "bindingDelayMs",
                                     object.optInt("delayMs", DEFAULT_SEQUENCE_DELAY_MS)))
-            );
+            ).withStickStrength(stickStrength);
         }
         if (value instanceof JSONArray) {
             return fromJsonArray((JSONArray)value);
@@ -143,6 +156,11 @@ public final class BindingCombo {
             if (value instanceof String) values.add(Binding.fromString((String)value));
         }
         return fromBindings(values, mode, sequenceDelayMs);
+    }
+
+    private static float normalizeStickStrength(float value) {
+        if (Float.isNaN(value)) return DEFAULT_STICK_STRENGTH;
+        return Math.max(MIN_STICK_STRENGTH, Math.min(MAX_STICK_STRENGTH, value));
     }
 
     private static int normalizeSequenceDelayMs(int value) {
@@ -181,6 +199,43 @@ public final class BindingCombo {
 
     public int getSequenceDelayMs() {
         return sequenceDelayMs;
+    }
+
+    public float getStickStrength() {
+        return stickStrength;
+    }
+
+    /** True when the strength differs from full deflection, i.e. it needs to be persisted. */
+    public boolean hasCustomStickStrength() {
+        return stickStrength != DEFAULT_STICK_STRENGTH;
+    }
+
+    /** A copy with the given stick strength; NONE stays NONE. */
+    public BindingCombo withStickStrength(float strength) {
+        float normalized = normalizeStickStrength(strength);
+        if (bindings.isEmpty() || normalized == stickStrength) return this;
+        return new BindingCombo(bindings, mode, sequenceDelayMs, normalized);
+    }
+
+    public static boolean isStickDirection(Binding binding) {
+        switch (binding) {
+            case GAMEPAD_LEFT_THUMB_UP:
+            case GAMEPAD_LEFT_THUMB_DOWN:
+            case GAMEPAD_LEFT_THUMB_LEFT:
+            case GAMEPAD_LEFT_THUMB_RIGHT:
+            case GAMEPAD_RIGHT_THUMB_UP:
+            case GAMEPAD_RIGHT_THUMB_DOWN:
+            case GAMEPAD_RIGHT_THUMB_LEFT:
+            case GAMEPAD_RIGHT_THUMB_RIGHT:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    public boolean containsStickDirection() {
+        for (Binding binding : bindings) if (isStickDirection(binding)) return true;
+        return false;
     }
 
     public int size() {
@@ -226,6 +281,12 @@ public final class BindingCombo {
             object.put("mode", mode.getJsonName());
             object.put("sequenceDelayMs", sequenceDelayMs);
         }
+        writeStickStrength(object);
+    }
+
+    /** Writes the stick strength only when it is not the default, so old profiles stay unchanged. */
+    public void writeStickStrength(JSONObject object) throws JSONException {
+        if (hasCustomStickStrength()) object.put(KEY_STICK_STRENGTH, (double)stickStrength);
     }
 
     public Object toJsonValue() {
@@ -266,12 +327,13 @@ public final class BindingCombo {
         if (!(obj instanceof BindingCombo)) return false;
         BindingCombo other = (BindingCombo)obj;
         return sequenceDelayMs == other.sequenceDelayMs
+                && Float.compare(stickStrength, other.stickStrength) == 0
                 && mode == other.mode
                 && bindings.equals(other.bindings);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(bindings, mode, sequenceDelayMs);
+        return Objects.hash(bindings, mode, sequenceDelayMs, stickStrength);
     }
 }

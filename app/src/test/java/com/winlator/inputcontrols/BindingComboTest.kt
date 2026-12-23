@@ -3,6 +3,9 @@ package com.winlator.inputcontrols
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BindingComboTest {
@@ -110,5 +113,52 @@ class BindingComboTest {
         val combo = BindingCombo.fromJsonValue(JSONObject().put("binding", "KEY_E"))
 
         assertEquals(BindingCombo.of(Binding.KEY_E), combo)
+    }
+
+    @Test
+    fun `stick strength defaults to full and is not written`() {
+        val combo = BindingCombo.of(Binding.GAMEPAD_LEFT_THUMB_UP)
+        val json = JSONObject()
+        combo.writeStickStrength(json)
+
+        assertEquals(BindingCombo.DEFAULT_STICK_STRENGTH, combo.stickStrength, 0f)
+        assertFalse(json.has("stickStrength"))
+    }
+
+    @Test
+    fun `single binding stick strength round trips through a controller binding`() {
+        val binding = ExternalControllerBinding().apply {
+            setKeyCode(96)
+            setBindingCombo(BindingCombo.of(Binding.GAMEPAD_LEFT_THUMB_UP).withStickStrength(0.4f))
+        }
+
+        val combo = BindingCombo.fromJsonValue(binding.toJSONObject())
+
+        assertEquals(Binding.GAMEPAD_LEFT_THUMB_UP, combo.primaryBinding)
+        assertEquals(0.4f, combo.stickStrength, 1e-6f)
+    }
+
+    @Test
+    fun `multi binding stick strength round trips`() {
+        val original = BindingCombo.fromBindings(listOf(Binding.GAMEPAD_LEFT_THUMB_UP, Binding.KEY_W))
+            .withStickStrength(0.6f)
+        val json = JSONObject()
+        original.writeToJsonObject(json)
+
+        val combo = BindingCombo.fromJsonValue(json)
+
+        assertEquals(original.bindings, combo.bindings)
+        assertEquals(0.6f, combo.stickStrength, 1e-6f)
+    }
+
+    @Test
+    fun `stick strength is clamped and part of equality`() {
+        val base = BindingCombo.of(Binding.GAMEPAD_RIGHT_THUMB_LEFT)
+
+        assertEquals(BindingCombo.MIN_STICK_STRENGTH, base.withStickStrength(0f).stickStrength, 0f)
+        assertEquals(BindingCombo.MAX_STICK_STRENGTH, base.withStickStrength(5f).stickStrength, 0f)
+        assertNotEquals(base, base.withStickStrength(0.5f))
+        assertTrue(base.containsStickDirection())
+        assertFalse(BindingCombo.of(Binding.KEY_W).containsStickDirection())
     }
 }

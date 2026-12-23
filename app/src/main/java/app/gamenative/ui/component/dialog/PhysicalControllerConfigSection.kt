@@ -551,6 +551,7 @@ internal fun PhysicalControllerConfigSection(
             currentBindingCombo = currentBinding,
             onDismiss = { showBindingDialog = null },
             onBindingSelected = {},
+            showStickStrength = true,
             onBindingComboSelected = { binding ->
                 if (binding != null) {
                     workingBindings[keyCode] = binding
@@ -600,7 +601,7 @@ private fun ControllerBindingItem(
     onClick: () -> Unit
 ) {
     val binding = workingBindings[keyCode]
-    val bindingText = binding?.toString() ?: stringResource(R.string.not_set)
+    val bindingText = binding?.let { stickStrengthLabel(it.toString(), it) } ?: stringResource(R.string.not_set)
 
     Surface(
         modifier = Modifier

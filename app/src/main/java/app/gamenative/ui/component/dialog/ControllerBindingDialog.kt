@@ -51,7 +51,9 @@ fun ControllerBindingDialog(
     currentBindingCombo: BindingCombo? = currentBinding?.let { BindingCombo.of(it) },
     onDismiss: () -> Unit,
     onBindingSelected: (Binding?) -> Unit,
-    onBindingComboSelected: ((BindingCombo?) -> Unit)? = null
+    onBindingComboSelected: ((BindingCombo?) -> Unit)? = null,
+    // Physical controller bindings only: lets a button push a stick direction part-way.
+    showStickStrength: Boolean = false,
 ) {
 
     var searchQuery by remember { mutableStateOf("") }
@@ -67,6 +69,14 @@ fun ControllerBindingDialog(
     }
     var selectedSequenceDelayMs by remember(currentBindingCombo, currentBinding) {
         mutableIntStateOf((currentBindingCombo ?: BindingCombo.of(currentBinding)).sequenceDelayMs)
+    }
+    var selectedStickStrength by remember(currentBindingCombo, currentBinding) {
+        mutableFloatStateOf((currentBindingCombo ?: BindingCombo.of(currentBinding)).stickStrength)
+    }
+
+    fun buildCombo(): BindingCombo {
+        val combo = BindingCombo.fromBindings(selectedBindings, selectedMode, selectedSequenceDelayMs)
+        return if (showStickStrength) combo.withStickStrength(selectedStickStrength) else combo
     }
 
     fun submitSelection(combo: BindingCombo?) {
@@ -171,8 +181,8 @@ fun ControllerBindingDialog(
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold
                         )
-                        val combo = BindingCombo.fromBindings(selectedBindings, selectedMode, selectedSequenceDelayMs)
-                        val comboLabel = if (combo.isSequence) {
+                        val combo = buildCombo()
+                        val baseLabel = if (combo.isSequence) {
                             stringResource(
                                 app.gamenative.R.string.binding_sequence_current_format,
                                 combo.toString(),
@@ -181,6 +191,7 @@ fun ControllerBindingDialog(
                         } else {
                             combo.toString()
                         }
+                        val comboLabel = stickStrengthLabel(baseLabel, combo)
                         Text(
                             text = stringResource(app.gamenative.R.string.current_binding, comboLabel),
                             style = MaterialTheme.typography.labelSmall,
@@ -191,7 +202,7 @@ fun ControllerBindingDialog(
                     Row {
                         RingIconButton(
                             onClick = {
-                                val combo = BindingCombo.fromBindings(selectedBindings, selectedMode, selectedSequenceDelayMs)
+                                val combo = buildCombo()
                                 submitSelection(if (combo.isEmpty) null else combo)
                             },
                             modifier = Modifier.size(40.dp)
@@ -329,6 +340,13 @@ fun ControllerBindingDialog(
                                         onValueChange = { selectedSequenceDelayMs = it },
                                     )
                                 }
+                            }
+
+                            if (showStickStrength && selectedBindings.any(BindingCombo::isStickDirection)) {
+                                StickStrengthSlider(
+                                    value = selectedStickStrength,
+                                    onValueChange = { selectedStickStrength = it },
+                                )
                             }
 
                             // Helper function to render category button
@@ -496,6 +514,33 @@ fun ControllerBindingDialog(
         }
     }
 }
+
+// 10% .. 100% in 5% increments leaves 17 stops between the two endpoints
+private const val STICK_STRENGTH_SLIDER_STEPS = 17
+
+@Composable
+private fun StickStrengthSlider(value: Float, onValueChange: (Float) -> Unit) {
+    SettingsSliderBlock(
+        title = stringResource(app.gamenative.R.string.binding_stick_strength),
+        subtitle = stringResource(app.gamenative.R.string.binding_stick_strength_description),
+        value = value,
+        valueRange = BindingCombo.MIN_STICK_STRENGTH..BindingCombo.MAX_STICK_STRENGTH,
+        valueText = stickStrengthPercent(value),
+        onValueChange = onValueChange,
+        steps = STICK_STRENGTH_SLIDER_STEPS,
+        compact = true,
+    )
+}
+
+private fun stickStrengthPercent(strength: Float): String = "${Math.round(strength * 100)}%"
+
+/** Appends the stick strength to a binding label when it pushes a stick less than all the way. */
+internal fun stickStrengthLabel(label: String, combo: BindingCombo): String =
+    if (combo.hasCustomStickStrength() && combo.containsStickDirection()) {
+        "$label · ${stickStrengthPercent(combo.stickStrength)}"
+    } else {
+        label
+    }
 
 @Composable
 fun BindingOption(

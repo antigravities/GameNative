@@ -378,6 +378,98 @@ class PhysicalControllerHandlerTest {
         }
     }
 
+    @Test
+    fun `button bound to a stick direction deflects the stick by its strength`() {
+        val deviceId = 42
+        val keyCode = KeyEvent.KEYCODE_BUTTON_A
+        val gamepadState = GamepadState()
+        val handler = buttonStickHandler(
+            deviceId,
+            gamepadState,
+            keyCode to BindingCombo.of(Binding.GAMEPAD_LEFT_THUMB_UP),
+        )
+
+        try {
+            assertTrue(handler.onKeyEvent(keyEvent(deviceId, keyCode, KeyEvent.ACTION_DOWN)))
+            assertEquals(-1f, gamepadState.thumbLY, 0f)
+
+            assertTrue(handler.onKeyEvent(keyEvent(deviceId, keyCode, KeyEvent.ACTION_UP)))
+            assertEquals(0f, gamepadState.thumbLY, 0f)
+        } finally {
+            handler.cleanup()
+        }
+
+        val partialState = GamepadState()
+        val partialHandler = buttonStickHandler(
+            deviceId,
+            partialState,
+            keyCode to BindingCombo.of(Binding.GAMEPAD_RIGHT_THUMB_RIGHT).withStickStrength(0.5f),
+        )
+        try {
+            partialHandler.onKeyEvent(keyEvent(deviceId, keyCode, KeyEvent.ACTION_DOWN))
+            assertEquals(0.5f, partialState.thumbRX, 1e-6f)
+        } finally {
+            partialHandler.cleanup()
+        }
+    }
+
+    @Test
+    fun `releasing one of two opposing stick buttons keeps the other held`() {
+        val deviceId = 42
+        val leftKey = KeyEvent.KEYCODE_BUTTON_L1
+        val rightKey = KeyEvent.KEYCODE_BUTTON_R1
+        val gamepadState = GamepadState()
+        val handler = buttonStickHandler(
+            deviceId,
+            gamepadState,
+            leftKey to BindingCombo.of(Binding.GAMEPAD_LEFT_THUMB_LEFT),
+            rightKey to BindingCombo.of(Binding.GAMEPAD_LEFT_THUMB_RIGHT).withStickStrength(0.5f),
+        )
+
+        try {
+            handler.onKeyEvent(keyEvent(deviceId, leftKey, KeyEvent.ACTION_DOWN))
+            assertEquals(-1f, gamepadState.thumbLX, 0f)
+            handler.onKeyEvent(keyEvent(deviceId, rightKey, KeyEvent.ACTION_DOWN))
+            assertEquals(0.5f, gamepadState.thumbLX, 1e-6f)
+
+            handler.onKeyEvent(keyEvent(deviceId, rightKey, KeyEvent.ACTION_UP))
+            assertEquals(-1f, gamepadState.thumbLX, 0f)
+
+            handler.onKeyEvent(keyEvent(deviceId, leftKey, KeyEvent.ACTION_UP))
+            assertEquals(0f, gamepadState.thumbLX, 0f)
+        } finally {
+            handler.cleanup()
+        }
+    }
+
+    private fun buttonStickHandler(
+        deviceId: Int,
+        gamepadState: GamepadState,
+        vararg bindings: Pair<Int, BindingCombo>,
+    ): PhysicalControllerHandler {
+        val controller = mock<ExternalController>()
+        for ((keyCode, combo) in bindings) {
+            val controllerBinding = ExternalControllerBinding().apply {
+                setKeyCode(keyCode)
+                setBindingCombo(combo)
+            }
+            whenever(controller.getControllerBinding(keyCode)).thenReturn(controllerBinding)
+        }
+        val profile = mock<ControlsProfile>()
+        whenever(profile.getController(deviceId)).thenReturn(controller)
+        whenever(profile.gamepadState).thenReturn(gamepadState)
+        return PhysicalControllerHandler(profile, mock<XServer>(), gamepadStateSender = {})
+    }
+
+    private fun keyEvent(deviceId: Int, keyCode: Int, action: Int): KeyEvent {
+        return mock<KeyEvent>().also { event ->
+            whenever(event.repeatCount).thenReturn(0)
+            whenever(event.deviceId).thenReturn(deviceId)
+            whenever(event.keyCode).thenReturn(keyCode)
+            whenever(event.action).thenReturn(action)
+        }
+    }
+
     private fun mouseMoveOffset(handler: PhysicalControllerHandler): PointF {
         return privateField(handler, "mouseMoveOffset") as PointF
     }
