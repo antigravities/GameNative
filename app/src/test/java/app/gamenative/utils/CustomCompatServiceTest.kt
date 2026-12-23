@@ -69,6 +69,39 @@ class CustomCompatServiceTest {
         assertFalse(parsed.containsKey("installPath"))
     }
 
+    private fun deviceEntry(deviceId: Int, rating: Int?, emulator: String? = null) = JSONObject()
+        .put("device", JSONObject().put("id", deviceId))
+        .apply { if (rating != null) put("rating", rating) }
+        .apply { if (emulator != null) put("emulator", JSONObject().put("name", emulator)) }
+
+    @Test
+    fun appsIndexMapsRatingsPerDevice() {
+        val apps = org.json.JSONArray()
+            .put(
+                JSONObject().put("appid", 10).put(
+                    "devices",
+                    org.json.JSONArray()
+                        .put(deviceEntry(3, 4))
+                        .put(deviceEntry(2, 1))
+                        .put(deviceEntry(5, 7)) // out of range
+                        .put(deviceEntry(6, null)), // no rating
+                ),
+            )
+            .put(
+                JSONObject().put("appid", 20).put(
+                    "devices",
+                    org.json.JSONArray()
+                        .put(deviceEntry(3, 3, "GameNative"))
+                        .put(deviceEntry(3, 1, "DroidDeck")),
+                ),
+            )
+        val index = CustomCompatService.parseAppsIndex(apps)
+        assertEquals(setOf(3, 2, 5, 6), index.devicesByApp[10])
+        assertEquals(mapOf(3 to 4, 2 to 1), index.ratingsByApp[10])
+        // A GameNative entry's rating wins over another emulator's for the same device.
+        assertEquals(mapOf(3 to 3), index.ratingsByApp[20])
+    }
+
     @Test
     fun controllerConfigAcceptsStringOrObject() {
         assertEquals("p", CustomCompatService.parseControllerConfig("""{"name":"p"}""")!!.getString("name"))

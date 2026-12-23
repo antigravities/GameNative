@@ -7,6 +7,8 @@ import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.DisposableEffect
 import app.gamenative.PluviaApp
 import app.gamenative.events.AndroidEvent
@@ -196,6 +198,9 @@ fun MinimalLibraryScreen(
     var overlay by remember { mutableStateOf<Overlay?>(null) }
     var showArt by remember { mutableStateOf(PrefManager.minimalShowBoxArt) }
     val sortByLastPlayed by viewModel.sortByLastPlayed.collectAsStateWithLifecycle()
+    // Custom compat service ratings; re-read on each visit so a Settings change shows up on return.
+    val compatRatings by viewModel.compatRatings.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { viewModel.refreshCompatRatings() }
     // A move can take a while on a slow card; don't let the screen sleep in the middle of it.
     KeepScreenOnWhile(overlay is Overlay.Moving)
 
@@ -735,8 +740,14 @@ fun MinimalLibraryScreen(
                     }
                 },
                 leading = { e ->
-                    if (e.storage == GameStorage.SD_CARD) {
-                        { color, size -> MinUiSdCardGlyph(color, size) }
+                    val rating = compatRatings[e.appId]
+                    val sd = e.storage == GameStorage.SD_CARD
+                    if (rating != null || sd) {
+                        { color, size ->
+                            if (rating != null) MinUiCompatPill(rating, size)
+                            if (rating != null && sd) Spacer(Modifier.width(m.gutter * 0.3f))
+                            if (sd) MinUiSdCardGlyph(color, size)
+                        }
                     } else {
                         null
                     }
