@@ -1597,6 +1597,7 @@
     <string name="mcp_file_delete_text">%1$s\n\n%2$s\n\n%3$d bytes</string>
     <string name="mcp_input_title">Let the agent control %1$s?</string>
     <string name="mcp_input_text">%1$s\n\nThe connected agent will be able to press keys, type and use the mouse in the game until it disconnects.</string>
+    <string name="mcp_input_text_allow_all">%1$s\n\nThe connected agent can press keys, type and use the mouse in the game until changes need approval again.</string>
     <string name="mcp_install_title">Install %1$s?</string>
     <string name="mcp_install_text">%1$s\n\nDownload: %2$s\nInstalled: %3$s\nFree space: %4$s\n\n%5$s</string>
     <string name="mcp_install_resume_title">Resume installing %1$s?</string>
@@ -1606,6 +1607,13 @@
     <string name="mcp_request_unknown_client">unknown client</string>
     <string name="mcp_request_allow">Allow</string>
     <string name="mcp_request_deny">Deny</string>
+    <string name="mcp_request_allow_all">Allow all for %1$d min</string>
+    <string name="mcp_allow_all_notification_title">MCP: allowing changes until %1$s</string>
+    <string name="mcp_allow_all_notification_text">New connections and file deletes still ask.\n\n%1$s</string>
+    <string name="mcp_ask_again">Ask again</string>
+    <string name="mcp_server_stop_server">Stop server</string>
+    <string name="mcp_auto_allowed_channel_name">MCP changes allowed automatically</string>
+    <string name="mcp_auto_allowed_title">Allowed: %1$s</string>
 
     <!-- Settings: Info Group -->
     <string name="settings_info_title">Info</string>

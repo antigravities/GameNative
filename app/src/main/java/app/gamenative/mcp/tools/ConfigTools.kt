@@ -187,6 +187,7 @@ fun Server.registerConfigTools(context: Context) {
                     newValue.display(),
                 ),
                 what = "set $containerId.$key",
+                canAllowAll = true,
             )
             if (!approved) return@runTool toolError("The change was denied on the device (or not answered within 60 s). Nothing was changed.")
 

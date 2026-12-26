@@ -157,7 +157,7 @@ fun Server.registerDownloadTools(context: Context) {
                     installPath,
                 )
             }
-            val approved = McpApprovals.confirm(appContext, title, text, what = "install STEAM_$gameId")
+            val approved = McpApprovals.confirm(appContext, title, text, what = "install STEAM_$gameId", canAllowAll = true)
             if (!approved) {
                 return@runTool toolError("The install was denied on the device (or not answered within 60 s). Nothing was downloaded.")
             }
