@@ -147,6 +147,7 @@ private suspend fun collectionGames(includeInstalled: Boolean): Any {
                                 resumable = game.paused,
                             ),
                         )
+                        put("hidden", game.hidden)
                         put("rating", ratings[game.appId]?.let(CompatRating::fromRating)?.name?.lowercase())
                     },
                 )
@@ -170,7 +171,8 @@ fun Server.registerDownloadTools(context: Context) {
                 "(includeInstalled adds the rest), ready for install_game. state is as in get_download_status. " +
                 "rating is what the user's compatibility site has for this device: broken, boots, playable or " +
                 "perfect; null means no report, or no site set up. Games the user hid are only counted " +
-                "(hiddenCount). unavailable lists collection entries the app has no info for: not owned, or not " +
+                "(hiddenCount), unless hidden games are unlocked on the device right now: then they're listed too, " +
+                "with hidden true. unavailable lists collection entries the app has no info for: not owned, or not " +
                 "synced yet. Also starts a collection refresh, so a game added just now may only show up when " +
                 "called again a minute later.",
             inputSchema = ToolSchema(
