@@ -3,10 +3,13 @@ package app.gamenative.mcp.tools
 import android.content.Context
 import app.gamenative.PluviaApp
 import app.gamenative.powercontrol.PowerManager
+import app.gamenative.powercontrol.drivers.PerformanceDriver
 import app.gamenative.powercontrol.metrics.Bottleneck
 import app.gamenative.powercontrol.metrics.GpuFrameTime
 import app.gamenative.powercontrol.metrics.MetricsSnapshot
 import app.gamenative.powercontrol.metrics.PerformanceMetricsCollector
+import app.gamenative.powercontrol.metrics.PowerTelemetry
+import app.gamenative.powercontrol.metrics.SystemMetricsSources
 import app.gamenative.powercontrol.metrics.ThermalHeadroom
 import io.modelcontextprotocol.kotlin.sdk.server.Server
 import io.modelcontextprotocol.kotlin.sdk.types.ToolSchema
@@ -92,6 +95,54 @@ private fun JsonObjectBuilder.putCores(loads: List<Int?>?) {
     }
 }
 
+/** What the kernel has right now per CPU cluster (cores with the same top clock), little cluster first. */
+private fun JsonObjectBuilder.putCpuClusters() {
+    val topKhz = PowerTelemetry.clusterMaxKhz
+    val freqs = PowerTelemetry.latestClusterFreqs
+    putJsonArray("cpuClusters") {
+        PowerTelemetry.clusterCores.forEachIndexed { i, cores ->
+            val dir = "/sys/devices/system/cpu/cpu${cores.first()}/cpufreq"
+            add(
+                buildJsonObject {
+                    put("cores", JsonArray(cores.map { JsonPrimitive(it) }))
+                    put("currentMhz", freqs.getOrNull(i)?.first?.let { it / 1000 })
+                    put("minMhz", SystemMetricsSources.readLongFromLine("$dir/scaling_min_freq")?.let { it / 1000 })
+                    put("capMhz", freqs.getOrNull(i)?.second?.let { it / 1000 })
+                    put("topMhz", topKhz.getOrNull(i)?.let { it / 1000 })
+                    put("governor", SystemMetricsSources.readFirstLine("$dir/scaling_governor")?.trim())
+                },
+            )
+        }
+    }
+}
+
+/** What the in-game Power Control menu asks for; [putCpuClusters] shows whether it took effect. */
+private fun JsonObjectBuilder.putPowerControl() {
+    // lateinit: not there until the app has picked a performance driver.
+    val profile = runCatching { PowerManager.currentProfile }.getOrNull()
+    if (profile == null) {
+        put("powerControl", JsonNull)
+        return
+    }
+    putJsonObject("powerControl") {
+        put("enabled", profile.enablePowerControl)
+        if (profile.enablePowerControl) {
+            put("profile", profile.name)
+            put("governor", profile.governor.governorName)
+            // Other drivers use their own level numbers here instead of kHz.
+            if (PowerManager.getDisplayUnit() == PerformanceDriver.DisplayUnit.HZ) {
+                put("minCpuMhz", profile.minCpuFreq / 1000)
+                put("maxCpuMhz", profile.maxCpuFreq / 1000)
+            }
+            put("minGpuLevel", profile.minGpuPowerLevel)
+            put("maxGpuLevel", profile.maxGpuPowerLevel)
+            put("autoTuning", profile.enableAutoTuning)
+            put("perClusterTuning", profile.enablePerClusterTuning)
+            put("gamePinning", profile.enableGamePinning)
+        }
+    }
+}
+
 /** Reads the session JSONL from [since], keeping the last [maxSamples] lines, plus a summary. */
 private fun readHistory(path: String, since: Long, maxSamples: Int): JsonObject {
     val kept = ArrayDeque<JsonObject>(maxSamples)
@@ -142,8 +193,14 @@ fun Server.registerPerfTools(context: Context) {
             "none, or cpu/gpu+thermal) and per-core CPU load. cores.singleCorePinned is true when the " +
             "busiest core is >= $PINNED_CORE_MIN% while the other cores' median is <= ${OTHER_CORES_IDLE_MAX.toInt()}%: " +
             "usually one game thread saturating FEX/Box64. A gpuClockMhz under get_device_info's " +
-            "gpu.clock.topMhz while GPU load is high means the governor or a cap is holding the clock down. Pass since (epoch ms, 0 = whole session) " +
-            "to also get the session's samples from then on (2 per second) and a summary. On the " +
+            "gpu.clock.topMhz while GPU load is high means the governor or a cap is holding the clock down. " +
+            "cpuClusters has the kernel's actual clocks per group of cores (slowest group first): currentMhz, " +
+            "minMhz, capMhz (highest allowed now), topMhz (highest the cores can run) and the governor; null " +
+            "where the device doesn't let apps read it. context.powerControl is what the in-game Power Control " +
+            "menu asks for: compare its governor and clocks with cpuClusters to see whether it took effect. " +
+            "Pass since (epoch ms, 0 = whole session) " +
+            "to also get the session's samples from then on (2 per second; cpuClustersMhz and " +
+            "cpuClustersCapMhz are in cpuClusters order) and a summary. On the " +
             "minimal build the collector starts on the first call if it wasn't running; call again " +
             "after a few seconds.",
         inputSchema = ToolSchema(
@@ -190,6 +247,7 @@ fun Server.registerPerfTools(context: Context) {
                     putSnapshot(snapshot)
                     putBottleneck(PerformanceMetricsCollector.latestBottleneck)
                     putCores(PerformanceMetricsCollector.latestCoreLoads)
+                    putCpuClusters()
                 }
                 putJsonObject("context") {
                     put("fpsCap", PowerManager.targetFps)
@@ -197,6 +255,7 @@ fun Server.registerPerfTools(context: Context) {
                     put("gpuFrameMs", GpuFrameTime.current())
                     put("thermalStatus", ThermalHeadroom.latestStatus)
                     putJsonArray("pinnedGameCores") { PowerManager.pinnedGameCores.forEach { add(JsonPrimitive(it)) } }
+                    putPowerControl()
                 }
                 if (since != null) {
                     val path = PerformanceMetricsCollector.sessionLogPath

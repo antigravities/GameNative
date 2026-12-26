@@ -358,7 +358,8 @@ object PerformanceMetricsCollector {
             "{\"timestampMs\":%d,\"fps\":%.2f,\"frameTimeP50Ms\":%.2f,\"frameTimeP95Ms\":%.2f," +
                 "\"frameTimeMaxMs\":%.2f,\"slowFrameCount\":%d,\"totalFrameCount\":%d," +
                 "\"cpuUsagePercent\":%s,\"cpuUsageSource\":\"%s\",\"gpuUsagePercent\":%s," +
-                "\"gpuClockMhz\":%s,\"cpuTempC\":%s,\"gpuTempC\":%s,\"bottleneck\":\"%s\",\"coreMaxPercent\":%s,\"coreLoads\":%s}",
+                "\"gpuClockMhz\":%s,\"cpuTempC\":%s,\"gpuTempC\":%s,\"bottleneck\":\"%s\",\"coreMaxPercent\":%s,\"coreLoads\":%s," +
+                "\"cpuClustersMhz\":%s,\"cpuClustersCapMhz\":%s}",
             snapshot.timestampMs,
             snapshot.fps,
             snapshot.frameTimeP50Ms,
@@ -375,8 +376,14 @@ object PerformanceMetricsCollector {
             bottleneck.key(),
             coreMax?.toString() ?: "null",
             coreLoads?.joinToString(",", "[", "]") { it?.toString() ?: "null" } ?: "null",
+            clusterMhz { it.first },
+            clusterMhz { it.second },
         )
     }
+
+    /** One MHz value per CPU cluster, little cluster first, from [PowerTelemetry]'s reading of this cycle. */
+    private fun clusterMhz(value: (Pair<Long?, Long?>) -> Long?): String =
+        PowerTelemetry.latestClusterFreqs.joinToString(",", "[", "]") { value(it)?.let { khz -> (khz / 1000).toString() } ?: "null" }
 
     private fun closeLog() {
         sessionLog.close()
