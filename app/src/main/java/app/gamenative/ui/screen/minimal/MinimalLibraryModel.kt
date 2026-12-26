@@ -48,7 +48,7 @@ data class MinimalLibraryContent(
     }
 }
 
-private val LAUNCHABLE_TYPES = setOf(AppType.game, AppType.application, AppType.tool, AppType.demo)
+internal val LAUNCHABLE_TYPES = setOf(AppType.game, AppType.application, AppType.tool, AppType.demo)
 
 /** Matches SteamService.INVALID_APP_ID (kept literal so this stays a pure, JVM-testable function). */
 private const val NO_PARENT = Int.MAX_VALUE
