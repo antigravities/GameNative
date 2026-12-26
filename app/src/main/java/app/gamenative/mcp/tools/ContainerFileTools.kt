@@ -215,6 +215,7 @@ fun Server.registerContainerFileTools(context: Context) {
                 title = localized.getString(R.string.mcp_file_write_title, gameName),
                 text = localized.getString(R.string.mcp_file_write_text, "$gameName (${container.id})", path, action, bytes.size),
                 what = "write ${container.id}:$path (${bytes.size} bytes, ${mode.id})",
+                canAllowAll = true,
             )
             if (!approved) return@runTool toolError("The write was denied on the device (or not answered within 60 s). Nothing was written.")
 
