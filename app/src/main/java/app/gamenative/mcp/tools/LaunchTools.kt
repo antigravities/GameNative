@@ -122,6 +122,8 @@ fun Server.registerLaunchTools(context: Context) {
     ) { request ->
         runTool("stop_game") {
             if (!sessionRunning()) return@runTool toolError("No game is running")
+            // Read before the exit starts: exiting clears it.
+            val appId = McpLaunchSession.launchedAppId
             val force = request.boolArg("force") ?: false
             if (force) {
                 Timber.tag(TAG).w("stop_game: force-killing all Wine processes")
@@ -131,7 +133,7 @@ fun Server.registerLaunchTools(context: Context) {
                 PluviaApp.events.emit(AndroidEvent.ExitGameRequested(if (force) "mcp_force_stop" else "mcp_stop"))
             }
             buildJsonObject {
-                put("stopping", McpLaunchSession.launchedAppId)
+                put("stopping", appId)
                 put("force", force)
                 put("note", "Exit requested; poll get_game_status until running is false.")
             }
