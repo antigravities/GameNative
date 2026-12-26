@@ -71,6 +71,7 @@ import app.gamenative.enums.SyncResult
 import app.gamenative.events.AndroidEvent
 import app.gamenative.filedetect.GameFileDetection
 import app.gamenative.gamefixes.GameFixesRegistry
+import app.gamenative.mcp.McpLaunchSession
 import app.gamenative.neuralscale.NeuralScalePayload
 import app.gamenative.optimize.OptimizeController
 import app.gamenative.service.ActiveGameRegistry
@@ -611,7 +612,8 @@ fun PluviaMain(
                 navController.navigate(PluviaScreen.XServer.route)
             }
         } else {
-            MainActivity.wasLaunchedViaExternalIntent = true
+            // An MCP launch starts from inside the app: exiting the game returns to the library, not to another launcher.
+            MainActivity.wasLaunchedViaExternalIntent = McpLaunchSession.pendingAppId() != resolvedAppId
             trackGameLaunched(context, resolvedAppId)
             viewModel.setLaunchedAppId(resolvedAppId)
             viewModel.setBootToContainer(false)
