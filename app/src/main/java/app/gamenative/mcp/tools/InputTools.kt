@@ -8,6 +8,8 @@ import app.gamenative.mcp.McpApprovals
 import app.gamenative.mcp.McpLaunchSession
 import app.gamenative.utils.ContainerUtils
 import app.gamenative.utils.LocaleHelper
+import com.winlator.inputcontrols.ExternalController
+import com.winlator.inputcontrols.GamepadState
 import com.winlator.xserver.Pointer
 import com.winlator.xserver.XKeycode
 import com.winlator.xserver.XServer
@@ -15,6 +17,7 @@ import io.modelcontextprotocol.kotlin.sdk.server.Server
 import io.modelcontextprotocol.kotlin.sdk.types.ToolAnnotations
 import io.modelcontextprotocol.kotlin.sdk.types.ToolSchema
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
@@ -26,6 +29,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.floatOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 import timber.log.Timber
@@ -35,6 +39,10 @@ internal const val MAX_INPUT_STEPS = 100
 internal const val MAX_INPUT_WAIT_MS = 30_000
 internal const val MAX_TEXT_LENGTH = 1_000
 private const val DEFAULT_HOLD_MS = 50
+
+// Games read a gamepad once per frame, so a press and the gap after it have to outlast a slow one.
+internal const val DEFAULT_PAD_HOLD_MS = 100
+internal const val PAD_RELEASE_MS = 50
 private const val CHAR_DELAY_MS = 15
 private const val MAX_SCROLL = 20
 private const val MAX_COMBO_KEYS = 6
@@ -42,6 +50,54 @@ private const val MAX_COMBO_KEYS = 6
 internal enum class PressAction(val id: String) { TAP("tap"), DOWN("down"), UP("up") }
 
 internal enum class MouseButton(val id: String) { LEFT("left"), RIGHT("right"), MIDDLE("middle") }
+
+/** Buttons of the virtual Xbox-style gamepad, by the name an agent uses. */
+internal enum class PadButton(val id: String) {
+    A("a"), B("b"), X("x"), Y("y"),
+    LB("lb"), RB("rb"), LT("lt"), RT("rt"),
+    BACK("back"), START("start"), L3("l3"), R3("r3"),
+    UP("up"), DOWN("down"), LEFT("left"), RIGHT("right"),
+}
+
+private val PAD_ALIASES = mapOf(
+    "l1" to "lb",
+    "r1" to "rb",
+    "l2" to "lt",
+    "r2" to "rt",
+    "select" to "back",
+    "dpad_up" to "up",
+    "dpad_down" to "down",
+    "dpad_left" to "left",
+    "dpad_right" to "right",
+)
+
+/** Presses or releases [button], in the layout WinHandler.writeGamepadState expects. */
+internal fun GamepadState.setButton(button: PadButton, pressed: Boolean) {
+    when (button) {
+        PadButton.A -> setPressed(ExternalController.IDX_BUTTON_A.toInt(), pressed)
+        PadButton.B -> setPressed(ExternalController.IDX_BUTTON_B.toInt(), pressed)
+        PadButton.X -> setPressed(ExternalController.IDX_BUTTON_X.toInt(), pressed)
+        PadButton.Y -> setPressed(ExternalController.IDX_BUTTON_Y.toInt(), pressed)
+        PadButton.LB -> setPressed(ExternalController.IDX_BUTTON_L1.toInt(), pressed)
+        PadButton.RB -> setPressed(ExternalController.IDX_BUTTON_R1.toInt(), pressed)
+        PadButton.BACK -> setPressed(ExternalController.IDX_BUTTON_SELECT.toInt(), pressed)
+        PadButton.START -> setPressed(ExternalController.IDX_BUTTON_START.toInt(), pressed)
+        PadButton.L3 -> setPressed(ExternalController.IDX_BUTTON_L3.toInt(), pressed)
+        PadButton.R3 -> setPressed(ExternalController.IDX_BUTTON_R3.toInt(), pressed)
+        PadButton.LT -> {
+            triggerL = if (pressed) 1f else 0f
+            setPressed(ExternalController.IDX_BUTTON_L2.toInt(), pressed)
+        }
+        PadButton.RT -> {
+            triggerR = if (pressed) 1f else 0f
+            setPressed(ExternalController.IDX_BUTTON_R2.toInt(), pressed)
+        }
+        PadButton.UP -> dpad[0] = pressed
+        PadButton.RIGHT -> dpad[1] = pressed
+        PadButton.DOWN -> dpad[2] = pressed
+        PadButton.LEFT -> dpad[3] = pressed
+    }
+}
 
 /** One validated step of a send_game_input call. */
 internal sealed interface InputStep {
@@ -53,6 +109,12 @@ internal sealed interface InputStep {
     data class Click(val button: MouseButton, val action: PressAction, val x: Int?, val y: Int?, val holdMs: Int) : InputStep
     data class Scroll(val up: Boolean, val amount: Int) : InputStep
     data class Wait(val ms: Int) : InputStep
+
+    /** One or more gamepad buttons, pressed and released together. */
+    data class Pad(val buttons: List<PadButton>, val action: PressAction, val holdMs: Int) : InputStep
+
+    /** A gamepad stick; [x] / [y] are -1..1, with -1 left / up. */
+    data class Stick(val right: Boolean, val x: Float, val y: Float, val action: PressAction, val holdMs: Int) : InputStep
 }
 
 private val KEY_ALIASES = mapOf(
@@ -103,6 +165,24 @@ private fun parseKeyCombo(name: String, step: Int): List<XKeycode> {
     return keys
 }
 
+/** "a" or several pressed together, e.g. "down+right"; throws on an empty, unknown or repeated button. */
+private fun parsePadButtons(name: String, step: Int): List<PadButton> {
+    val buttons = name.split('+').map { part ->
+        val id = part.trim().lowercase()
+        PadButton.entries.firstOrNull { it.id == (PAD_ALIASES[id] ?: id) }
+            ?: throw ToolArgumentException("Step $step: unknown gamepad button '$part'. Buttons: ${PadButton.entries.joinToString { it.id }}")
+    }
+    if (buttons.toSet().size != buttons.size) throw ToolArgumentException("Step $step: a button appears twice in '$name'")
+    return buttons
+}
+
+private fun JsonObject.axis(name: String, step: Int): Float? {
+    val v = this[name] ?: return null
+    if (v is JsonNull) return null
+    return (v as? JsonPrimitive)?.takeIf { !it.isString }?.floatOrNull?.takeIf { it in -1f..1f }
+        ?: throw ToolArgumentException("Step $step: '$name' must be a number from -1 to 1")
+}
+
 private fun JsonObject.str(name: String, step: Int): String? {
     val v = this[name] ?: return null
     if (v is JsonNull) return null
@@ -123,8 +203,8 @@ private fun pressAction(obj: JsonObject, step: Int): PressAction {
         ?: throw ToolArgumentException("Step $step: 'action' must be tap, down or up")
 }
 
-private fun holdMs(obj: JsonObject, step: Int): Int {
-    val ms = obj.int("holdMs", step) ?: return DEFAULT_HOLD_MS
+private fun holdMs(obj: JsonObject, step: Int, default: Int = DEFAULT_HOLD_MS): Int {
+    val ms = obj.int("holdMs", step) ?: return default
     if (ms < 0 || ms > MAX_INPUT_WAIT_MS) throw ToolArgumentException("Step $step: 'holdMs' must be 0..$MAX_INPUT_WAIT_MS")
     return ms
 }
@@ -179,8 +259,24 @@ internal fun parseInputSteps(actions: JsonArray): List<InputStep> {
                 if (ms < 0) throw ToolArgumentException("Step $n: 'ms' must not be negative")
                 InputStep.Wait(ms)
             }
+            "gamepad" -> {
+                val name = obj.str("button", n) ?: throw ToolArgumentException("Step $n: 'button' is required")
+                InputStep.Pad(parsePadButtons(name, n), pressAction(obj, n), holdMs(obj, n, DEFAULT_PAD_HOLD_MS))
+            }
+            "stick" -> {
+                val right = when (val s = obj.str("stick", n) ?: "left") {
+                    "left" -> false
+                    "right" -> true
+                    else -> throw ToolArgumentException("Step $n: 'stick' must be left or right, not \"$s\"")
+                }
+                val action = pressAction(obj, n)
+                val x = obj.axis("x", n)
+                val y = obj.axis("y", n)
+                if (action != PressAction.UP && x == null && y == null) throw ToolArgumentException("Step $n: give x, y or both")
+                InputStep.Stick(right, x ?: 0f, y ?: 0f, action, holdMs(obj, n, DEFAULT_PAD_HOLD_MS))
+            }
             else -> throw ToolArgumentException(
-                "Step $n: unknown type \"$type\" (key, text, move, move_relative, click, scroll or wait)",
+                "Step $n: unknown type \"$type\" (key, text, move, move_relative, click, scroll, gamepad, stick or wait)",
             )
         }
     }
@@ -195,6 +291,8 @@ internal fun stepWaitMs(step: InputStep): Int = when (step) {
     is InputStep.Key -> if (step.action == PressAction.TAP) step.holdMs else 0
     is InputStep.Click -> if (step.action == PressAction.TAP) step.holdMs else 0
     is InputStep.Text -> step.text.codePointCount(0, step.text.length) * CHAR_DELAY_MS
+    is InputStep.Pad -> if (step.action == PressAction.TAP) step.holdMs + PAD_RELEASE_MS else 0
+    is InputStep.Stick -> if (step.action == PressAction.TAP) step.holdMs + PAD_RELEASE_MS else 0
     else -> 0
 }
 
@@ -209,11 +307,29 @@ private suspend fun runSteps(xServer: XServer, steps: List<InputStep>): List<Str
     val heldKeys = LinkedHashSet<XKeycode>()
     val heldButtons = LinkedHashSet<Pointer.Button>()
     val untyped = mutableListOf<String>()
+    val pad = GamepadState()
+    var padUsed = false
 
     fun keyDown(k: XKeycode) { xServer.injectKeyPress(k); heldKeys += k }
     fun keyUp(k: XKeycode) { xServer.injectKeyRelease(k); heldKeys -= k }
     fun buttonDown(b: Pointer.Button) { xServer.injectPointerButtonPress(b); heldButtons += b }
     fun buttonUp(b: Pointer.Button) { xServer.injectPointerButtonRelease(b); heldButtons -= b }
+
+    // Same route as the on-screen buttons and the radial menu: player 1's state, on the main thread
+    // because that's where the real controller's events change it.
+    suspend fun sendPad() = withContext(Dispatchers.Main.immediate) {
+        val winHandler = xServer.winHandler ?: return@withContext
+        PluviaApp.inputControlsView?.profile?.gamepadState?.copy(pad)
+        winHandler.currentController?.state?.copy(pad)
+        winHandler.sendGamepadState()
+        winHandler.sendVirtualGamepadState(pad)
+    }
+
+    suspend fun setPad(change: GamepadState.() -> Unit) {
+        padUsed = true
+        pad.change()
+        sendPad()
+    }
 
     try {
         for (step in steps) {
@@ -264,6 +380,22 @@ private suspend fun runSteps(xServer: XServer, steps: List<InputStep>): List<Str
                     }
                 }
                 is InputStep.Wait -> delay(step.ms.toLong())
+                is InputStep.Pad -> when (step.action) {
+                    PressAction.DOWN -> setPad { step.buttons.forEach { setButton(it, true) } }
+                    PressAction.UP -> setPad { step.buttons.forEach { setButton(it, false) } }
+                    PressAction.TAP -> {
+                        setPad { step.buttons.forEach { setButton(it, true) } }
+                        delay(step.holdMs.toLong())
+                        setPad { step.buttons.forEach { setButton(it, false) } }
+                        delay(PAD_RELEASE_MS.toLong())
+                    }
+                }
+                is InputStep.Stick -> {
+                    if (step.action != PressAction.UP) setPad { updateThumbstick(step.right, step.x, step.y) }
+                    if (step.action == PressAction.TAP) delay(step.holdMs.toLong())
+                    if (step.action != PressAction.DOWN) setPad { updateThumbstick(step.right, 0f, 0f) }
+                    if (step.action == PressAction.TAP) delay(PAD_RELEASE_MS.toLong())
+                }
             }
         }
     } finally {
@@ -271,13 +403,17 @@ private suspend fun runSteps(xServer: XServer, steps: List<InputStep>): List<Str
         withContext(NonCancellable) {
             heldKeys.toList().forEach { runCatching { xServer.injectKeyRelease(it) } }
             heldButtons.toList().forEach { runCatching { xServer.injectPointerButtonRelease(it) } }
+            if (padUsed) {
+                pad.copy(GamepadState())
+                runCatching { sendPad() }
+            }
         }
     }
     return untyped
 }
 
 /**
- * send_game_input: keyboard, text and mouse input into the running game's X server. The first
+ * send_game_input: keyboard, text, mouse and gamepad input into the running game. The first
  * call of each MCP session asks on the device; this function runs once per session (see
  * [app.gamenative.mcp.GameNativeMcpServer.create]), so the flag below is per session.
  */
@@ -320,21 +456,27 @@ fun Server.registerInputTools(context: Context) {
     addTool(
         name = "send_game_input",
         title = "Send input to game",
-        description = "Sends keyboard, text and mouse input to the running game, as a list of steps run in " +
+        description = "Sends keyboard, text, mouse and gamepad input to the running game, as a list of steps run in " +
             "order. The first call of each connection must be approved on the device. Step types: " +
             "key {key, action: tap|down|up, holdMs}; text {text} (types it; \\n presses Enter); " +
             "move {x, y}; move_relative {dx, dy}; click {button: left|right|middle, action: tap|down|up, " +
-            "x?, y?, holdMs}; scroll {direction: up|down, amount}; wait {ms}. Key names: letters, digits, " +
+            "x?, y?, holdMs}; scroll {direction: up|down, amount}; " +
+            "gamepad {button, action: tap|down|up, holdMs}; stick {stick: left|right, x, y, action: tap|down|up, " +
+            "holdMs}; wait {ms}. Key names: letters, digits, " +
             "F1-F12, ESC, ENTER, SPACE, TAB, BKSP, DEL, UP/DOWN/LEFT/RIGHT, SHIFT, CTRL, ALT, HOME, END, " +
             "PAGEUP, PAGEDOWN, … (case-insensitive). A key may be a combo joined with +, e.g. " +
             "ctrl+c, alt+enter, ctrl+shift+esc: its keys are pressed in order and released in " +
-            "reverse (down/up press or release them all). x/y are game-screen pixels (screenWidth x " +
+            "reverse (down/up press or release them all). Gamepad buttons (Xbox layout, player 1): " +
+            "${PadButton.entries.joinToString { it.id }} (up/down/left/right are the d-pad); join with + to press " +
+            "several together, e.g. down+right. Stick x/y go from -1 (left/up) to 1 (right/down); up centres it. " +
+            "Gamepad steps share player 1 with the real controls, so the user pressing something at the same " +
+            "time can interfere. For moves, x/y are game-screen pixels (screenWidth x " +
             "screenHeight in the result): scale take_screenshot coordinates by screenWidth / its " +
             "originalWidth (same for height). Up to $MAX_INPUT_STEPS steps and ${MAX_INPUT_WAIT_MS / 1000} s of " +
             "waits/holds/typing per call. Keys or buttons still held when the call ends are released.",
         inputSchema = ToolSchema(
             properties = buildJsonObject {
-                prop("actions", "array", "Steps to run in order, e.g. [{\"type\":\"key\",\"key\":\"esc\"}, {\"type\":\"key\",\"key\":\"alt+enter\"}, {\"type\":\"click\",\"x\":640,\"y\":360}].") {
+                prop("actions", "array", "Steps to run in order, e.g. [{\"type\":\"key\",\"key\":\"esc\"}, {\"type\":\"key\",\"key\":\"alt+enter\"}, {\"type\":\"click\",\"x\":640,\"y\":360}, {\"type\":\"gamepad\",\"button\":\"a\"}].") {
                     put("items", buildJsonObject { put("type", "object") })
                 }
             },
@@ -353,6 +495,9 @@ fun Server.registerInputTools(context: Context) {
             // Re-read after the prompt: the game may have exited while it was open.
             val xServer = PluviaApp.xServerView?.getxServer()
             if (PluviaApp.xEnvironment == null || xServer == null) return@runTool toolError("No game is running")
+            if (xServer.winHandler == null && steps.any { it is InputStep.Pad || it is InputStep.Stick }) {
+                return@runTool toolError("The game's controller support isn't up yet; retry in a few seconds. Nothing was sent.")
+            }
 
             val untyped = runSteps(xServer, steps)
             Timber.tag(TAG).i("send_game_input: %d steps", steps.size)

@@ -1,13 +1,19 @@
 package app.gamenative.mcp
 
+import app.gamenative.mcp.tools.DEFAULT_PAD_HOLD_MS
 import app.gamenative.mcp.tools.InputStep
 import app.gamenative.mcp.tools.MAX_INPUT_STEPS
 import app.gamenative.mcp.tools.MAX_INPUT_WAIT_MS
 import app.gamenative.mcp.tools.MouseButton
+import app.gamenative.mcp.tools.PAD_RELEASE_MS
+import app.gamenative.mcp.tools.PadButton
 import app.gamenative.mcp.tools.PressAction
 import app.gamenative.mcp.tools.ToolArgumentException
 import app.gamenative.mcp.tools.parseInputSteps
 import app.gamenative.mcp.tools.parseKeyName
+import app.gamenative.mcp.tools.setButton
+import app.gamenative.mcp.tools.stepWaitMs
+import com.winlator.inputcontrols.GamepadState
 import com.winlator.xserver.XKeycode
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -100,6 +106,48 @@ class InputToolsTest {
 
     @Test fun clickNeedsBothCoordinates() {
         assertThrows(ToolArgumentException::class.java) { steps("""[{"type":"click","x":5}]""") }
+    }
+
+    @Test fun gamepadSteps() {
+        val s = steps(
+            """[
+              {"type":"gamepad","button":"A"},
+              {"type":"gamepad","button":"down + dpad_right","action":"down"},
+              {"type":"stick","x":-1},
+              {"type":"stick","stick":"right","x":0.5,"y":1,"holdMs":300},
+              {"type":"stick","action":"up"}
+            ]""",
+        )
+        assertEquals(InputStep.Pad(listOf(PadButton.A), PressAction.TAP, DEFAULT_PAD_HOLD_MS), s[0])
+        assertEquals(InputStep.Pad(listOf(PadButton.DOWN, PadButton.RIGHT), PressAction.DOWN, DEFAULT_PAD_HOLD_MS), s[1])
+        assertEquals(InputStep.Stick(false, -1f, 0f, PressAction.TAP, DEFAULT_PAD_HOLD_MS), s[2])
+        assertEquals(InputStep.Stick(true, 0.5f, 1f, PressAction.TAP, 300), s[3])
+        assertEquals(InputStep.Stick(false, 0f, 0f, PressAction.UP, DEFAULT_PAD_HOLD_MS), s[4])
+        assertEquals(300 + PAD_RELEASE_MS, stepWaitMs(s[3]))
+    }
+
+    @Test fun badGamepadStepsRejected() {
+        listOf(
+            """{"type":"gamepad"}""",
+            """{"type":"gamepad","button":"z"}""",
+            """{"type":"gamepad","button":"a+"}""",
+            """{"type":"gamepad","button":"lt+l2"}""",
+            """{"type":"stick"}""",
+            """{"type":"stick","x":1.5}""",
+            """{"type":"stick","x":"1"}""",
+            """{"type":"stick","stick":"middle","x":1}""",
+        ).forEach { step -> assertThrows(step, ToolArgumentException::class.java) { steps("[$step]") } }
+    }
+
+    @Test fun everyPadButtonPressesAndReleases() {
+        PadButton.entries.forEach { button ->
+            val pad = GamepadState()
+            fun touched() = pad.buttons.toInt() != 0 || pad.dpad.any { it } || pad.triggerL != 0f || pad.triggerR != 0f
+            pad.setButton(button, true)
+            assertTrue(button.id, touched())
+            pad.setButton(button, false)
+            assertTrue(button.id, !touched())
+        }
     }
 
     @Test fun limits() {
