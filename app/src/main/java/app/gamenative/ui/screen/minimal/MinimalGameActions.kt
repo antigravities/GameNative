@@ -10,6 +10,7 @@ import app.gamenative.utils.ContainerStorageManager
 import app.gamenative.ui.util.SnackbarManager
 import app.gamenative.utils.MarkerUtils
 import app.gamenative.utils.SteamGameOps
+import app.gamenative.utils.SteamUtils
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -59,13 +60,29 @@ fun defaultInstallDlcIds(depots: Collection<DepotDlc>, indirectDlcAppIds: Set<In
         .toList()
 }
 
+/** A fresh install's default DLC and sizes; [installBytes] is what it takes on disk. */
+data class InstallPlan(val dlcAppIds: List<Int>, val downloadBytes: Long, val installBytes: Long)
+
 /** Launcher actions that talk to SteamService. All run on IO. */
 object MinimalGameActions {
-    /** Start a fresh install with the default DLC selection (no install dialog). */
-    suspend fun startInstall(gameId: Int) = withContext(Dispatchers.IO) {
+    /** What a fresh install of [gameId] downloads: the default DLC, and sizes from the public manifests. */
+    suspend fun planInstall(gameId: Int): InstallPlan = withContext(Dispatchers.IO) {
         val depots: Map<Int, DepotInfo> = SteamService.getDownloadableDepots(gameId)
         val indirect = SteamService.getDownloadableDlcAppsOf(gameId).orEmpty().mapTo(HashSet()) { it.id }
         val dlc = defaultInstallDlcIds(depots.values.map { DepotDlc(it.dlcAppId, it.optionalDlcId) }, indirect)
+        val manifests = depots.values
+            .filter { it.dlcAppId == INVALID_APP || it.dlcAppId in dlc }
+            .mapNotNull { it.manifests["public"] ?: it.encryptedManifests["public"] }
+        InstallPlan(
+            dlcAppIds = dlc,
+            downloadBytes = manifests.sumOf { SteamUtils.getDownloadBytes(it) },
+            installBytes = manifests.sumOf { it.size },
+        )
+    }
+
+    /** Start a fresh install with the default DLC selection (no install dialog). */
+    suspend fun startInstall(gameId: Int, plan: InstallPlan? = null) = withContext(Dispatchers.IO) {
+        val dlc = (plan ?: planInstall(gameId)).dlcAppIds
         Timber.i("Minimal: installing $gameId with ${dlc.size} default DLC")
         // Returns null when blocked (e.g. Wi-Fi only); SteamService already notifies the user.
         SteamService.downloadApp(gameId, dlc, branch = "public", mode = SteamDownloadMode.INSTALL)
