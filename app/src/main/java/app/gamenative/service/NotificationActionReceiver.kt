@@ -34,10 +34,11 @@ class NotificationActionReceiver : BroadcastReceiver() {
             NotificationHelper.ACTION_SUPPORT_STOP -> SupportReplyWatchService.stop(context)
             NotificationHelper.ACTION_CANCEL_SAVE_UPLOAD -> SaveUploadService.cancel(context)
             McpServerService.ACTION_STOP -> McpServerService.disable(context)
-            McpApprovals.ACTION_ALLOW, McpApprovals.ACTION_DENY -> McpApprovals.resolve(
+            McpApprovals.ACTION_ALLOW, McpApprovals.ACTION_DENY, McpApprovals.ACTION_ALLOW_ALL -> McpApprovals.resolve(
                 intent.getIntExtra(McpApprovals.EXTRA_REQUEST_ID, -1),
-                allowed = intent.action == McpApprovals.ACTION_ALLOW,
+                intent.action,
             )
+            McpApprovals.ACTION_ASK_AGAIN -> McpApprovals.askAgain()
         }
     }
 }

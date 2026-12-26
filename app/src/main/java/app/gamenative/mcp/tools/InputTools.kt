@@ -286,20 +286,33 @@ fun Server.registerInputTools(context: Context) {
     val approved = AtomicBoolean(false)
     val approvalLock = Mutex()
 
+    // The "Allow all for 15 min" window this session's input was allowed in: only good until that ends.
+    var allowedInWindow: Long? = null
+
     suspend fun ensureApproved(): Boolean {
         if (approved.get()) return true
         return approvalLock.withLock {
             if (approved.get()) return@withLock true
+            val window = McpApprovals.allowAll.current()
+            if (window != null && window == allowedInWindow) return@withLock true
             val localized = LocaleHelper.applyLanguage(appContext, PrefManager.appLanguage)
             val appId = McpLaunchSession.launchedAppId
             val gameName = appId?.let { runCatching { ContainerUtils.resolveGameName(it) }.getOrNull() } ?: "the running game"
             val ok = McpApprovals.confirm(
                 appContext,
                 title = localized.getString(R.string.mcp_input_title, gameName),
-                text = localized.getString(R.string.mcp_input_text, appId?.let { "$gameName ($it)" } ?: gameName),
+                text = localized.getString(
+                    if (window != null) R.string.mcp_input_text_allow_all else R.string.mcp_input_text,
+                    appId?.let { "$gameName ($it)" } ?: gameName,
+                ),
                 what = "game input for this session",
+                canAllowAll = true,
             )
-            if (ok) approved.set(true)
+            if (ok) {
+                // [window] first: if it ran out just now, this must not turn into a lasting approval.
+                val openWindow = window ?: McpApprovals.allowAll.current()
+                if (openWindow != null) allowedInWindow = openWindow else approved.set(true)
+            }
             ok
         }
     }

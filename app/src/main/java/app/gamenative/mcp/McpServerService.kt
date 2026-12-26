@@ -61,6 +61,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import timber.log.Timber
@@ -80,6 +81,7 @@ class McpServerService : Service() {
     private val scope = CoroutineScope(Dispatchers.Main.immediate + SupervisorJob())
     private var server: EmbeddedServer<*, *>? = null
     private var expiryJob: Job? = null
+    private var allowAllJob: Job? = null
     private var localized: Context? = null
 
     private fun text(): Context = localized ?: this
@@ -122,7 +124,23 @@ class McpServerService : Service() {
             shutdown()
         }
         runningUntil.longValue = until
+        allowAllJob?.cancel()
+        allowAllJob = scope.launch { watchAllowAll(port, until) }
         return START_NOT_STICKY
+    }
+
+    /** Keeps the server notification in step with "Allow all for 15 min", and closes it when time's up. */
+    private suspend fun watchAllowAll(port: Int, until: Long) {
+        val manager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        McpApprovals.allowAll.until.collectLatest { allowAllUntil ->
+            manager.notify(NOTIFICATION_ID, ongoingNotification(port, until))
+            if (allowAllUntil == null) return@collectLatest
+            // delay() doesn't count while the device sleeps, so look at the window's own clock again after it.
+            while (McpApprovals.allowAll.current() != null) {
+                delay(McpApprovals.allowAll.remainingMs().coerceAtLeast(100L))
+            }
+            McpApprovals.allowAll.end()
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -134,7 +152,9 @@ class McpServerService : Service() {
     override fun onDestroy() {
         runningUntil.longValue = 0L
         PrefManager.mcpServerEnabledUntil = 0L
-        McpApprovals.denyAll()
+        // First, so ending "allow all" below can't bring the server notification back.
+        allowAllJob?.cancel()
+        McpApprovals.shutdown()
         val running = server
         server = null
         if (running != null) {
@@ -319,6 +339,7 @@ class McpServerService : Service() {
 
     private fun shutdown() {
         expiryJob?.cancel()
+        allowAllJob?.cancel()
         runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
         stopSelf()
     }
@@ -327,11 +348,19 @@ class McpServerService : Service() {
         val context = text()
         val address = lanAddress()?.let { "http://$it:$port$MCP_PATH" }
             ?: context.getString(R.string.mcp_server_no_network, port)
-        val content = context.getString(
-            R.string.mcp_server_notification_text,
-            address,
-            DateFormat.getTimeFormat(this).format(Date(until)),
-        )
+        val timeFormat = DateFormat.getTimeFormat(this)
+        val serverText = context.getString(R.string.mcp_server_notification_text, address, timeFormat.format(Date(until)))
+        val allowAllMs = McpApprovals.allowAll.remainingMs()
+        val allowingAll = allowAllMs > 0L
+        val title = if (allowingAll) {
+            context.getString(
+                R.string.mcp_allow_all_notification_title,
+                timeFormat.format(Date(System.currentTimeMillis() + allowAllMs)),
+            )
+        } else {
+            context.getString(R.string.mcp_server_notification_title)
+        }
+        val content = if (allowingAll) context.getString(R.string.mcp_allow_all_notification_text, serverText) else serverText
         val stopIntent = PendingIntent.getBroadcast(
             this,
             REQUEST_STOP,
@@ -339,14 +368,30 @@ class McpServerService : Service() {
             PendingIntent.FLAG_IMMUTABLE,
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle(context.getString(R.string.mcp_server_notification_title))
+            .setContentTitle(title)
             .setContentText(content)
             .setStyle(NotificationCompat.BigTextStyle().bigText(content))
             .setSmallIcon(smallIcon())
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setOnlyAlertOnce(true)
             .setOngoing(true)
-            .addAction(0, context.getString(R.string.mcp_server_stop), stopIntent)
+            .apply {
+                if (allowingAll) {
+                    val askAgainIntent = PendingIntent.getBroadcast(
+                        this@McpServerService,
+                        REQUEST_STOP,
+                        Intent(this@McpServerService, NotificationActionReceiver::class.java)
+                            .setAction(McpApprovals.ACTION_ASK_AGAIN),
+                        PendingIntent.FLAG_IMMUTABLE,
+                    )
+                    addAction(0, context.getString(R.string.mcp_ask_again), askAgainIntent)
+                }
+            }
+            .addAction(
+                0,
+                context.getString(if (allowingAll) R.string.mcp_server_stop_server else R.string.mcp_server_stop),
+                stopIntent,
+            )
             .build()
     }
 
