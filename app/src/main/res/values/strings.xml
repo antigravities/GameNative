@@ -1588,6 +1588,7 @@
     <string name="mcp_config_change_title">Change %1$s setting?</string>
     <string name="mcp_config_change_text">%1$s\n\nBefore: %2$s\n\nAfter: %3$s</string>
     <string name="mcp_config_value_not_set">(not set)</string>
+    <string name="mcp_save_launch_title">Save the test settings for %1$s?</string>
     <string name="mcp_registry_change_title">Change a registry value in %1$s?</string>
     <string name="mcp_registry_change_text">%1$s\n\n%2$s\n\nBefore: %3$s\n\nAfter: %4$s</string>
     <string name="mcp_registry_delete_title">Delete a registry value in %1$s?</string>

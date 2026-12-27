@@ -19,6 +19,8 @@ object McpLaunchSession {
         val captureLog: Boolean,
         /** Container config values for this launch by key, as in the .container file; null when none. */
         val config: JSONObject? = null,
+        /** Exec args for this launch, null for the container's. They reach the launch by its event, this is for the record. */
+        val execArgs: String? = null,
         val requestedAt: Long = SystemClock.elapsedRealtime(),
     )
 
@@ -26,6 +28,11 @@ object McpLaunchSession {
 
     /** [Request.config] of the running session. */
     private var activeConfig: JSONObject? = null
+
+    /** The last request that was really launched, also after its session ended; null when none since the app started. */
+    @Volatile
+    var lastLaunch: Request? = null
+        private set
 
     /** App id of the running session started over MCP; null when none. */
     @Volatile
@@ -49,6 +56,7 @@ object McpLaunchSession {
         pending = null
         launchedAppId = appId
         activeConfig = request.config
+        lastLaunch = request
         return request
     }
 

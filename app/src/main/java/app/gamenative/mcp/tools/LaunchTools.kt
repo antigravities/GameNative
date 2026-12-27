@@ -101,8 +101,8 @@ fun Server.registerLaunchTools(context: Context) {
         description = "Launches an installed game with one-off overrides that are NOT saved to its " +
             "container: extra env vars (override the container's and the app's), exec args " +
             "(replace the container's for this run), container settings such as the driver, DXVK version, " +
-            "resolution or emulator (config), and WINEDEBUG channels. Output is written to " +
-            "wine_debug.log (read_wine_log) unless captureLog is false. Returns immediately; poll " +
+            "resolution or emulator (config), and WINEDEBUG channels. Once they work, save_launch_config " +
+            "keeps them. Output is written to wine_debug.log (read_wine_log) unless captureLog is false. Returns immediately; poll " +
             "get_game_status. GameNative must be open in the foreground on the device and no game " +
             "may be running.",
         inputSchema = ToolSchema(
@@ -170,6 +170,7 @@ fun Server.registerLaunchTools(context: Context) {
                     wineDebug,
                     captureLog,
                     config = config.takeIf { it.isNotEmpty() }?.let { JSONObject(it.toString()) },
+                    execArgs = execArgs,
                 ),
             )
             Timber.tag(TAG).i(
