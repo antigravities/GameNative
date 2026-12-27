@@ -203,6 +203,28 @@ fun MinUiSdCardGlyph(color: Color, size: Dp, modifier: Modifier = Modifier) {
     }
 }
 
+/** Closed padlock, for games locked against archiving. */
+@Composable
+fun MinUiLockGlyph(color: Color, size: Dp, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier.size(size)) {
+        val s = this.size.minDimension
+        val stroke = s * 0.1f
+        val shackle = Path().apply {
+            moveTo(s * 0.32f, s * 0.46f)
+            lineTo(s * 0.32f, s * 0.3f)
+            cubicTo(s * 0.32f, s * 0.04f, s * 0.68f, s * 0.04f, s * 0.68f, s * 0.3f)
+            lineTo(s * 0.68f, s * 0.46f)
+        }
+        drawPath(shackle, color, style = Stroke(stroke, cap = StrokeCap.Round))
+        drawRoundRect(
+            color,
+            topLeft = Offset(s * 0.2f, s * 0.44f),
+            size = Size(s * 0.6f, s * 0.46f),
+            cornerRadius = CornerRadius(s * 0.08f),
+        )
+    }
+}
+
 /** Current time (system 12/24h setting) in a dark pill; ticks on each minute boundary. */
 @Composable
 fun MinUiClockPill(modifier: Modifier = Modifier) {

@@ -164,6 +164,7 @@ class PluviaApp : SplitCompatApplication() {
             setupAnalyticsAndIntegrity()
         } else {
             app.gamenative.ui.screen.minimal.MinimalHiddenGames.install(this)
+            app.gamenative.ui.screen.minimal.MinimalArchiveLock.load()
         }
 
         Thread {
