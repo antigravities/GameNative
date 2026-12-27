@@ -8,6 +8,7 @@ import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.Closeable;
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.FileReader;
 import java.io.FileWriter;
 import java.io.IOException;
@@ -92,6 +93,16 @@ public class WineRegistryEditor implements Closeable {
     @Override
     public void close() {
         if (modified && cloneFile.exists()) {
+            // Same as FileUtils.writeString(): the data has to be on disk before the rename, or losing power
+            // can leave an empty registry. Appending opens the file without truncating it.
+            try (FileOutputStream fos = new FileOutputStream(cloneFile, true)) {
+                fos.getFD().sync();
+            }
+            catch (IOException e) {
+                Log.e("WineRegistryEditor", "Failed to sync registry, keeping the old one: " + e);
+                cloneFile.delete();
+                return;
+            }
             cloneFile.renameTo(file);
         }
         else cloneFile.delete();
