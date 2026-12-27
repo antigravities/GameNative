@@ -1247,9 +1247,12 @@ object ContainerUtils {
         if (container == null) {
             Timber.w("Container creation failed for $containerId, checking for corrupted directory...")
             if (containerDir.exists() && !containerManager.hasContainer(containerId)) {
-                Timber.w("Found orphaned/corrupted container directory, deleting and retrying: $containerId")
+                // A container that was saved at least once may have saves in it. Without a config file, the
+                // folder is left over from a creation that never finished.
+                val wasSaved = File(containerDir, ".container").exists() || File(containerDir, ".container.bak").exists()
+                Timber.w("Found orphaned/corrupted container directory, wasSaved=$wasSaved, clearing it and retrying: $containerId")
                 try {
-                    FileUtils.delete(containerDir)
+                    if (wasSaved) ContainerManager.setAsideBrokenContainer(containerDir) else FileUtils.delete(containerDir)
                     // Retry container creation after cleanup
                     container = create()
                 } catch (e: ContainerCreationException) {

@@ -54,29 +54,63 @@ public class ContainerManager {
                 if (file.isDirectory()) {
                     if (file.getName().startsWith(ImageFs.USER+"-")) {
                         String containerId = file.getName().replace(ImageFs.USER+"-", "");
-                        Container container = new Container(containerId);
-                        container.setRootDir(new File(homeDir, ImageFs.USER+"-"+container.id));
-                        try {
-                            File configFile = container.getConfigFile();
-                            String configContent = FileUtils.readString(configFile);
-
-                            if (configContent == null || configContent.trim().isEmpty()) {
-                                Log.w("ContainerManager", "Container config file is null or empty, skipping: " + containerId);
-                                continue;
-                            }
-
-                            JSONObject data = new JSONObject(configContent);
-                            container.loadData(data);
-                            containers.add(container);
-                        } catch (Exception e) {
-                            // Catch ALL exceptions (NullPointerException, JSONException, etc.)
-                            Log.w("ContainerManager", "Could not load container " + containerId + ": " + e.getMessage());
-                            // Continue loading other containers
-                        }
+                        Container container = loadContainer(containerId, new File(homeDir, ImageFs.USER+"-"+containerId));
+                        if (container != null) containers.add(container);
                     }
                 }
             }
         }
+    }
+
+    /** Loads a container from its config file, or from the backup if the config file can't be read. */
+    static Container loadContainer(String containerId, File rootDir) {
+        Container container = readContainer(containerId, rootDir, false);
+        if (container != null) return container;
+
+        container = readContainer(containerId, rootDir, true);
+        if (container == null) return null;
+
+        Log.w("ContainerManager", "Loaded container " + containerId + " from its config backup");
+        // Other code reads the config file directly, so repair it too. A missing file is left alone,
+        // because the container may be in the middle of being deleted.
+        File configFile = container.getConfigFile();
+        if (configFile.isFile()) FileUtils.writeString(configFile, FileUtils.readString(container.getConfigBackupFile()));
+        return container;
+    }
+
+    private static Container readContainer(String containerId, File rootDir, boolean fromBackup) {
+        Container container = new Container(containerId);
+        container.setRootDir(rootDir);
+        File file = fromBackup ? container.getConfigBackupFile() : container.getConfigFile();
+        if (!file.isFile()) return null;
+        try {
+            String content = FileUtils.readString(file);
+            if (content.trim().isEmpty()) {
+                Log.w("ContainerManager", file.getName() + " is empty for container " + containerId);
+                return null;
+            }
+            container.loadData(new JSONObject(content));
+            return container;
+        } catch (Exception e) {
+            // Catch ALL exceptions, so one bad container doesn't stop the others from loading
+            Log.w("ContainerManager", "Could not load container " + containerId + " from " + file.getName() + ": " + e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * Renames the folder of a container that can't be loaded, so a new one can be made without deleting the
+     * saves in it. The name still has the container prefix and a "(" suffix, like a duplicated container, so
+     * the storage screen lists it under the game and can delete it.
+     */
+    public static boolean setAsideBrokenContainer(File containerDir) {
+        File target = new File(containerDir.getParentFile(), containerDir.getName() + "(broken)");
+        for (int i = 2; target.exists(); i++) {
+            target = new File(containerDir.getParentFile(), containerDir.getName() + "(broken " + i + ")");
+        }
+        boolean moved = containerDir.renameTo(target);
+        Log.w("ContainerManager", (moved ? "Moved broken container to " : "Couldn't move broken container to ") + target.getName());
+        return moved;
     }
 
     public void activateContainer(Container container) {
