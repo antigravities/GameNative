@@ -1590,6 +1590,8 @@
     <string name="mcp_config_value_not_set">(not set)</string>
     <string name="mcp_registry_change_title">Change a registry value in %1$s?</string>
     <string name="mcp_registry_change_text">%1$s\n\n%2$s\n\nBefore: %3$s\n\nAfter: %4$s</string>
+    <string name="mcp_registry_delete_title">Delete a registry value in %1$s?</string>
+    <string name="mcp_registry_delete_text">%1$s\n\n%2$s\n\nValue: %3$s</string>
     <string name="mcp_file_write_title">Write a file in %1$s?</string>
     <string name="mcp_file_write_text">%1$s\n\n%2$s\n\n%3$s, %4$d bytes</string>
     <string name="mcp_file_write_new">New file</string>
@@ -1611,7 +1613,7 @@
     <string name="mcp_request_deny">Deny</string>
     <string name="mcp_request_allow_all">Allow all for %1$d min</string>
     <string name="mcp_allow_all_notification_title">MCP: allowing changes until %1$s</string>
-    <string name="mcp_allow_all_notification_text">New connections and file deletes still ask.\n\n%1$s</string>
+    <string name="mcp_allow_all_notification_text">New connections and deletes still ask.\n\n%1$s</string>
     <string name="mcp_ask_again">Ask again</string>
     <string name="mcp_server_stop_server">Stop server</string>
     <string name="mcp_auto_allowed_channel_name">MCP changes allowed automatically</string>

@@ -120,7 +120,7 @@ private fun promptValue(raw: String): String {
     return "$data (${decoded.type})"
 }
 
-/** Tools to read a container's Wine registry and change values in it (changes need approval). */
+/** Tools to read a container's Wine registry and change or delete values in it (both need approval). */
 fun Server.registerRegistryTools(context: Context) {
     val appContext = context.applicationContext
 
@@ -276,6 +276,79 @@ fun Server.registerRegistryTools(context: Context) {
                 put("keyCreated", !merged.sectionExisted)
                 put("before", current?.let { valueJson(name, it, MAX_LISTED_VALUE_CHARS) } ?: JsonNull)
                 put("after", valueJson(name, saved, MAX_LISTED_VALUE_CHARS))
+            }
+        }
+    }
+
+    addTool(
+        name = "delete_registry_value",
+        title = "Delete Wine registry value",
+        description = "Deletes one value from a container's Wine registry, e.g. so a game goes back to its " +
+            "default for that setting. Keys can't be deleted. The user is shown the value on the device and " +
+            "must tap Allow within 60 s every time, or nothing is deleted. Refused while a game is running, " +
+            "because Wine would write the value back. The result has the deleted value, so it can be put " +
+            "back with set_registry_value if that supports its type.",
+        inputSchema = ToolSchema(
+            properties = buildJsonObject {
+                prop("containerId", "string", "Container id, e.g. STEAM_123 (see list_installed_games).")
+                prop("key", "string", "Key starting with HKCU or HKLM, e.g. HKCU\\Software\\Wine\\Direct3D.")
+                prop("name", "string", "Value name; \"\" is the key's default value.")
+            },
+            required = listOf("containerId", "key", "name"),
+        ),
+        toolAnnotations = registryWriteAnnotations,
+    ) { request ->
+        runTool("delete_registry_value") {
+            val container = findContainer(appContext, request.stringArg("containerId"))
+            val key = parseRegistryKey(request.stringArg("key") ?: throw ToolArgumentException("key is required"))
+            val name = request.stringArg("name") ?: throw ToolArgumentException("name is required (\"\" for the default value)")
+            if (PluviaApp.xEnvironment != null) {
+                return@runTool toolError("A game is running; stop it first so the value isn't written back.")
+            }
+            val file = registryFile(container, key.hive)
+                ?: return@runTool toolError("This container has no ${key.hive} registry file")
+            val current = WineRegistryText.read(readRegistry(file), key.path, listOf(name))[name]
+                ?: return@runTool toolError("No value '$name' in '$key'")
+
+            val localized = LocaleHelper.applyLanguage(appContext, PrefManager.appLanguage)
+            val gameName = ContainerUtils.resolveGameName(container.id)
+            // Not covered by "Allow all", like deleting a file.
+            val approved = McpApprovals.confirm(
+                appContext,
+                title = localized.getString(R.string.mcp_registry_delete_title, gameName),
+                text = localized.getString(
+                    R.string.mcp_registry_delete_text,
+                    "$gameName (${container.id})",
+                    "$key\\${name.ifEmpty { "(Default)" }}",
+                    promptValue(current),
+                ),
+                what = "delete registry ${container.id} $key\\$name",
+            )
+            if (!approved) return@runTool toolError("The delete was denied on the device (or not answered within 60 s). Nothing was deleted.")
+
+            // A game may have started, or changed the value, while the prompt was open.
+            if (PluviaApp.xEnvironment != null) {
+                return@runTool toolError("A game was started while waiting for approval; nothing was deleted. Stop it and retry.")
+            }
+            val latest = readRegistry(file)
+            if (WineRegistryText.read(latest, key.path, listOf(name))[name] != current) {
+                return@runTool toolError("The value changed on the device while waiting for approval; nothing was deleted. Read it again and retry.")
+            }
+            val merged = WineRegistryText.merge(
+                latest,
+                key.path,
+                listOf(WineRegistryText.Change(name, null)),
+                System.currentTimeMillis(),
+            )
+            writeRegistry(file, merged.text)
+
+            if (WineRegistryText.read(readRegistry(file), key.path, listOf(name))[name] != null) {
+                return@runTool toolError("The value is still in the registry after deleting it; see read_logcat.")
+            }
+            Timber.tag(TAG).i("delete_registry_value %s %s\\%s applied", container.id, key, name)
+            buildJsonObject {
+                put("key", key.toString())
+                put("deleted", valueJson(name, current, Int.MAX_VALUE))
             }
         }
     }
