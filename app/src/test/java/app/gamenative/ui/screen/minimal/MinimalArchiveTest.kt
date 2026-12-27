@@ -43,4 +43,14 @@ class MinimalArchiveTest {
         // An archived non-cloud container (can't happen today) isn't "skipped" either.
         assertEquals(1, nonCloudCount(games + game(4, 400, cloud = false, archived = true)))
     }
+
+    @Test fun skipsLocked() {
+        val games = listOf(game(1, 400).copy(locked = true), game(2, 400), game(3, null).copy(locked = true))
+        assertEquals(listOf(2), ids(ArchiveWindow.All, games))
+        assertEquals(listOf(2), ids(ArchiveWindow.HalfYear, games))
+        assertEquals(2, lockedCount(games))
+        // Already archived or never archivable: not something the lock is holding back right now.
+        val others = listOf(game(4, 400, archived = true).copy(locked = true), game(5, 400, cloud = false).copy(locked = true))
+        assertEquals(0, lockedCount(others))
+    }
 }

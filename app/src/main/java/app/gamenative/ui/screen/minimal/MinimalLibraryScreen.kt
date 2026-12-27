@@ -215,6 +215,8 @@ fun MinimalLibraryScreen(
     val sortByLastPlayed by viewModel.sortByLastPlayed.collectAsStateWithLifecycle()
     // Custom compat service ratings; re-read on each visit so a Settings change shows up on return.
     val compatRatings by viewModel.compatRatings.collectAsStateWithLifecycle()
+    // Locked in the storage screen: no "Archive container" for these.
+    val archiveLocked by MinimalArchiveLock.lockedIds.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { viewModel.refreshCompatRatings() }
     // A move can take a while on a slow card; don't let the screen sleep in the middle of it.
     KeepScreenOnWhile(overlay is Overlay.Moving)
@@ -897,7 +899,9 @@ fun MinimalLibraryScreen(
                         }
                         if (e.installed && idle && e.storage == GameStorage.INTERNAL) add("Move to SD card" to { confirmMove(e, toSdCard = true) })
                         if (e.installed && idle && e.storage == GameStorage.SD_CARD) add("Move to internal storage" to { confirmMove(e, toSdCard = false) })
-                        if (e.installed && idle && e.cloudSaves && !e.archived) add("Archive container" to { confirmArchive(e) })
+                        if (e.installed && idle && e.cloudSaves && !e.archived && e.appId !in archiveLocked) {
+                            add("Archive container" to { confirmArchive(e) })
+                        }
                         if (e.downloadPercent != null || e.paused || e.starting) add("Cancel download" to { confirmCancelDownload(e) })
                         if (e.installed) add("Uninstall" to { confirmUninstall(e) })
                         if (e.hidden) add("Unhide game" to { unhide(e) }) else add("Hide game" to { hide(e) })

@@ -1178,6 +1178,12 @@ object PrefManager {
         get() = getPref(MINIMAL_HIDDEN_APP_IDS, "").split(',').mapNotNullTo(HashSet()) { it.trim().toIntOrNull() }
         set(value) { setPref(MINIMAL_HIDDEN_APP_IDS, value.sorted().joinToString(",")) }
 
+    // modernMinimal: Steam app ids whose container can't be archived (comma-separated).
+    private val MINIMAL_ARCHIVE_LOCKED_APP_IDS = stringPreferencesKey("minimal_archive_locked_app_ids")
+    var minimalArchiveLockedAppIds: Set<Int>
+        get() = getPref(MINIMAL_ARCHIVE_LOCKED_APP_IDS, "").split(',').mapNotNullTo(HashSet()) { it.trim().toIntOrNull() }
+        set(value) { setPref(MINIMAL_ARCHIVE_LOCKED_APP_IDS, value.sorted().joinToString(",")) }
+
     // modernMinimal: show the selected game's box art next to / above the list.
     private val MINIMAL_SHOW_BOX_ART = booleanPreferencesKey("minimal_show_box_art")
     var minimalShowBoxArt: Boolean

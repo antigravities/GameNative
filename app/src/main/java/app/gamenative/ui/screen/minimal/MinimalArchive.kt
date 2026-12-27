@@ -45,16 +45,21 @@ data class ArchiveCandidate(
     /** Epoch ms of the last launch from this app; 0 = never (counts as long ago). */
     val lastPlayed: Long,
     val containerBytes: Long,
+    /** The user locked it against archiving (see [MinimalArchiveLock]). */
+    val locked: Boolean = false,
 )
 
-/** Cloud games with a live container that weren't played within [window] (as of [now]). */
+/** Unlocked cloud games with a live container that weren't played within [window] (as of [now]). */
 fun archiveTargets(candidates: List<ArchiveCandidate>, window: ArchiveWindow, now: Long): List<ArchiveCandidate> =
     candidates.filter { c ->
-        c.cloud && !c.archived && (window.maxAgeMs == null || now - c.lastPlayed >= window.maxAgeMs)
+        c.cloud && !c.archived && !c.locked && (window.maxAgeMs == null || now - c.lastPlayed >= window.maxAgeMs)
     }
 
 /** Live containers the archive menu leaves alone because their saves aren't in Steam Cloud. */
 fun nonCloudCount(candidates: List<ArchiveCandidate>): Int = candidates.count { !it.cloud && !it.archived }
+
+/** Live containers the archive menu would otherwise offer, but the user locked. */
+fun lockedCount(candidates: List<ArchiveCandidate>): Int = candidates.count { it.locked && it.cloud && !it.archived }
 
 /** Outcome of archiving one game; [reason] says why it was skipped. */
 sealed interface ArchiveResult {
@@ -137,6 +142,7 @@ object MinimalArchive {
     suspend fun archive(context: Context, gameId: Int): ArchiveResult = withContext(Dispatchers.IO) {
         if (!isCloudGame(gameId)) return@withContext ArchiveResult.Skipped("no Steam Cloud saves")
         if (isArchived(context, gameId)) return@withContext ArchiveResult.Skipped("already archived")
+        if (MinimalArchiveLock.isLocked(gameId)) return@withContext ArchiveResult.Skipped("locked")
         val steamId = SteamService.userSteamId
         if (!SteamService.isConnected || steamId == null) return@withContext ArchiveResult.Skipped("not connected to Steam")
         val steam = SteamService.instance ?: return@withContext ArchiveResult.Skipped("Steam isn't running")

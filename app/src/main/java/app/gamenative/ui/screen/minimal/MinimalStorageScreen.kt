@@ -8,6 +8,7 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -59,8 +60,10 @@ private data class StorageRow(
 
 private val StorageRow.archived: Boolean get() = archive?.archived == true
 
-/** Cloud game with a live container: can be archived. */
-private val StorageRow.archivable: Boolean get() = archive?.let { it.cloud && !it.archived } == true
+private val StorageRow.locked: Boolean get() = archive?.locked == true
+
+/** Cloud game with a live container that isn't locked: can be archived. */
+private val StorageRow.archivable: Boolean get() = archive?.let { it.cloud && !it.archived && !it.locked } == true
 
 private data class StorageScan(
     val rows: List<StorageRow>,
@@ -132,9 +135,10 @@ private fun Entry.name(context: Context): String =
 /**
  * Minimal UI storage manager: free space on internal storage and the SD card at the top (fixed),
  * then every game / container from the regular storage manager's scan, biggest first, with game
- * files and container size in two columns. A opens move / remove / uninstall / archive for the
- * selection, START archives several cloud games' containers at once, B closes. Full-screen
- * overlay; render it as a sibling of the caller's key-handling root.
+ * files and container size in two columns. A opens move / remove / uninstall / archive / lock for
+ * the selection (a padlock marks games locked against archiving), START archives several cloud
+ * games' containers at once, B closes. Full-screen overlay; render it as a sibling of the
+ * caller's key-handling root.
  * [loadPlayHistory] gives the last launch per app id ("STEAM_123"), for "not played in…".
  */
 @Composable
@@ -166,8 +170,12 @@ fun MinimalStorageScreen(loadPlayHistory: suspend () -> Map<String, Long>, onClo
     // Hidden games are left out (list, actions and bulk archive) unless they've been revealed.
     val hidden by MinimalHiddenGames.hiddenIds.collectAsState()
     val revealed by MinimalHiddenGames.revealed.collectAsState()
-    val rows = remember(scan, hidden, revealed) {
-        scan?.rows.orEmpty().filterNot { !revealed && it.steamId != null && it.steamId in hidden }
+    val lockedIds by MinimalArchiveLock.lockedIds.collectAsState()
+    val rows = remember(scan, hidden, revealed, lockedIds) {
+        scan?.rows.orEmpty()
+            .filterNot { !revealed && it.steamId != null && it.steamId in hidden }
+            // Applied here and not in the scan, so locking a game shows without a rescan.
+            .map { row -> row.copy(archive = row.archive?.copy(locked = row.steamId != null && row.steamId in lockedIds)) }
     }
     LaunchedEffect(rows.size, pageSize) { listState = listState.resized(rows.size, pageSize) }
     val selected = rows.getOrNull(listState.selected)
@@ -295,6 +303,19 @@ fun MinimalStorageScreen(loadPlayHistory: suspend () -> Map<String, Long>, onClo
         }
     }
 
+    /** Locks or unlocks a game's container against archiving; the game itself isn't touched. */
+    fun setLocked(row: StorageRow, steamId: Int, lock: Boolean) {
+        overlay = null
+        val name = row.entry.name(context)
+        if (lock) {
+            MinimalArchiveLock.lock(steamId)
+            SnackbarManager.show("$name won't be archived")
+        } else {
+            MinimalArchiveLock.unlock(steamId)
+            SnackbarManager.show("$name can be archived again")
+        }
+    }
+
     /** The selected row's actions, in the same order as the regular storage manager's buttons. */
     fun actionsFor(row: StorageRow): List<Pair<String, () -> Unit>> = buildList {
         val e = row.entry
@@ -311,6 +332,10 @@ fun MinimalStorageScreen(loadPlayHistory: suspend () -> Map<String, Long>, onClo
         if (ContainerStorageManager.canMoveToInternal(context, e)) add("Move to internal storage" to { move(row, toSdCard = false) })
         if (e.canUninstallGame) add("Uninstall game" to { uninstall(row) })
         if (row.archivable) add("Archive container" to { confirmArchive(listOfNotNull(row.archive), null) })
+        // Archived games too, so one can be locked before it's next played and rebuilt.
+        if (row.steamId != null && row.archive?.cloud == true) {
+            add((if (row.locked) "Unlock archiving" else "Lock from archiving") to { setLocked(row, row.steamId, !row.locked) })
+        }
         if (e.hasContainer) add("Remove container" to { removeContainer(row) })
     }
 
@@ -386,8 +411,13 @@ fun MinimalStorageScreen(loadPlayHistory: suspend () -> Map<String, Long>, onClo
                         dimmed = { it.entry.status != ContainerStorageManager.Status.READY && it.entry.status != ContainerStorageManager.Status.NO_CONTAINER },
                         onPageSize = { pageSize = it },
                         leading = { row ->
-                            if (row.location == StorageLocation.EXTERNAL) {
-                                { color, size -> MinUiSdCardGlyph(color, size) }
+                            val sd = row.location == StorageLocation.EXTERNAL
+                            if (sd || row.locked) {
+                                { color, size ->
+                                    if (sd) MinUiSdCardGlyph(color, size)
+                                    if (sd && row.locked) Spacer(Modifier.width(m.gutter * 0.3f))
+                                    if (row.locked) MinUiLockGlyph(color, size)
+                                }
                             } else {
                                 null
                             }
@@ -436,9 +466,12 @@ fun MinimalStorageScreen(loadPlayHistory: suspend () -> Map<String, Long>, onClo
                 val candidates = rows.mapNotNull { it.archive }
                 val now = System.currentTimeMillis()
                 val choices = ArchiveWindow.entries.map { it to archiveTargets(candidates, it, now) }
-                val skipped = nonCloudCount(candidates)
+                val skipped = listOfNotNull(
+                    nonCloudCount(candidates).takeIf { it > 0 }?.let { "$it non-cloud" },
+                    lockedCount(candidates).takeIf { it > 0 }?.let { "$it locked" },
+                )
                 MinUiMenu(
-                    title = if (skipped > 0) "Archive · $skipped non-cloud skipped" else "Archive containers",
+                    title = if (skipped.isNotEmpty()) "Archive · ${skipped.joinToString()} skipped" else "Archive containers",
                     items = choices.map { (window, targets) -> window.label to { confirmArchive(targets, window) } },
                     detail = { i ->
                         choices.getOrNull(i)?.second?.let { t ->
