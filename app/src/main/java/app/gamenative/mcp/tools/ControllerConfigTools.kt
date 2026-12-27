@@ -45,6 +45,11 @@ private const val KEYCODE_PREFIX = "keycode_"
 private const val MIN_CURSOR_SPEED = 0.01f
 private const val MAX_CURSOR_SPEED = 20f
 
+// Android cuts a notification's text off when it gets too tall, so a longer list could be approved
+// without having been seen. The row width is on the low side, to count wrapped lines safely.
+internal const val MAX_PROMPT_ROWS = 8
+internal const val PROMPT_ROW_CHARS = 40
+
 private val controllerWriteAnnotations = ToolAnnotations(readOnlyHint = false, destructiveHint = true, idempotentHint = true)
 
 // Same axis and sign per direction as the bindings editor; the codes' own names have up and down swapped.
@@ -321,30 +326,148 @@ private class DefaultBindings(context: Context) {
 private fun BindingCombo.display(): String =
     if (hasCustomStickStrength()) "$this (${Math.round(stickStrength * 100)}%)" else toString()
 
-/** One "input: before → after" line for everything [change] would really change. */
-private fun changeLines(defaults: DefaultBindings, profile: ControlsProfile, change: ControllerChange): List<String> = buildList {
-    val wildcard = profile.controllers.firstOrNull { it.id == WILDCARD_CONTROLLER }
-    change.bindings.forEach { (keyCode, requested) ->
-        // Without any bindings the default ones apply, and are written along with the change.
-        val before = if (wildcard == null) defaults.combo(keyCode) else wildcard.getControllerBinding(keyCode)?.bindingCombo
-        val after = requested ?: defaults.combo(keyCode)
-        if (before != after) add("${controllerInputName(keyCode)}: ${before?.display() ?: "-"} → ${after.display()}")
-    }
-    fun stick(name: String, now: StickSettings, wanted: StickChange) {
-        fun <T> line(setting: String, before: T, after: T?, show: (T) -> String = { it.toString() }) {
-            // Until stick settings are on, the stored values aren't in effect, so writing the same one is a change.
-            if (after != null && (after != before || !profile.isStickTuningConfigured)) {
-                add("$name $setting: ${if (profile.isStickTuningConfigured) show(before) else "-"} → ${show(after)}")
-            }
+/** An input whose binding really changes. [before]: its binding until now, null when it has none; [default]: its normal one. */
+internal data class BindingDiff(
+    val keyCode: Int,
+    val before: BindingCombo?,
+    val after: BindingCombo,
+    val default: BindingCombo,
+) {
+    /** What to show as the old binding, or null when that's just the normal one. */
+    val customBefore: BindingCombo? get() = before?.takeIf { it != default }
+}
+
+/** The four directions of a d-pad or stick, which the prompt shows on one line. */
+private class DirectionGroup(val label: String, prefix: String, val isStick: Boolean) {
+    val codes = DIRECTIONS.keys.map { CONTROLLER_INPUTS.getValue("${prefix}_$it") }
+}
+
+private val DIRECTIONS = linkedMapOf("up" to "↑", "left" to "←", "down" to "↓", "right" to "→")
+
+private val DIRECTION_GROUPS = listOf(
+    DirectionGroup("d-pad", "dpad", isStick = false),
+    DirectionGroup("left stick", "left_stick", isStick = true),
+    DirectionGroup("right stick", "right_stick", isStick = true),
+)
+
+/** Bindings for up, left, down and right that have a name together. */
+private val DIRECTION_SETS = mapOf(
+    "WASD" to listOf(Binding.KEY_W, Binding.KEY_A, Binding.KEY_S, Binding.KEY_D),
+    "arrow keys" to listOf(Binding.KEY_UP, Binding.KEY_LEFT, Binding.KEY_DOWN, Binding.KEY_RIGHT),
+    "mouse" to listOf(Binding.MOUSE_MOVE_UP, Binding.MOUSE_MOVE_LEFT, Binding.MOUSE_MOVE_DOWN, Binding.MOUSE_MOVE_RIGHT),
+    "gamepad d-pad" to
+        listOf(Binding.GAMEPAD_DPAD_UP, Binding.GAMEPAD_DPAD_LEFT, Binding.GAMEPAD_DPAD_DOWN, Binding.GAMEPAD_DPAD_RIGHT),
+    "gamepad left stick" to listOf(
+        Binding.GAMEPAD_LEFT_THUMB_UP,
+        Binding.GAMEPAD_LEFT_THUMB_LEFT,
+        Binding.GAMEPAD_LEFT_THUMB_DOWN,
+        Binding.GAMEPAD_LEFT_THUMB_RIGHT,
+    ),
+    "gamepad right stick" to listOf(
+        Binding.GAMEPAD_RIGHT_THUMB_UP,
+        Binding.GAMEPAD_RIGHT_THUMB_LEFT,
+        Binding.GAMEPAD_RIGHT_THUMB_DOWN,
+        Binding.GAMEPAD_RIGHT_THUMB_RIGHT,
+    ),
+)
+
+/** The binding for the prompt. Unlike [Binding.toString], says when "LEFT BUTTON" is the mouse's. */
+private fun BindingCombo.promptLabel(): String {
+    if (isEmpty) return "nothing"
+    val names = bindings.joinToString(if (isSequence) " then " else " + ") { if (it.isMouse) "MOUSE $it" else it.toString() }
+    return if (hasCustomStickStrength()) "$names (${Math.round(stickStrength * 100)}%)" else names
+}
+
+/** Whether [bindings] (up, left, down, right) amount to [set] on this d-pad or stick. */
+private fun DirectionGroup.matches(bindings: List<Binding>, set: List<Binding>): Boolean {
+    if (bindings == set) return true
+    // A stick bound to a stick keeps its real direction, whichever way round the pair is stored.
+    return isStick && BindingCombo.isStickDirection(set[0]) &&
+        setOf(bindings[0], bindings[2]) == setOf(set[0], set[2]) &&
+        setOf(bindings[1], bindings[3]) == setOf(set[1], set[3])
+}
+
+/** [combos] are for up, left, down and right; null for a direction that doesn't change. */
+private fun DirectionGroup.describe(combos: List<BindingCombo?>): String {
+    val all = combos.filterNotNull()
+    if (all.size == combos.size) {
+        if (all.all { it.isEmpty }) return "nothing"
+        val strength = all.first().stickStrength
+        if (all.all { it.size() == 1 && it.stickStrength == strength }) {
+            val name = DIRECTION_SETS.entries.firstOrNull { matches(all.map { combo -> combo.primaryBinding }, it.value) }?.key
+            if (name != null) return if (all.first().hasCustomStickStrength()) "$name (${Math.round(strength * 100)}%)" else name
         }
-        line("deadzone", now.deadzone, wanted.deadzone)
-        line("sensitivity", now.sensitivity, wanted.sensitivity)
-        line("deadzoneMode", now.deadzoneMode, wanted.deadzoneMode) { it.jsonName }
-        line("digitalMode", now.digitalMode, wanted.digitalMode) { it.jsonName }
     }
-    stick("leftStick", profile.leftStick(), change.leftStick)
-    stick("rightStick", profile.rightStick(), change.rightStick)
-    change.cursorSpeed?.let { if (it != profile.cursorSpeed) add("cursorSpeed: ${profile.cursorSpeed} → $it") }
+    return combos.zip(DIRECTIONS.values).mapNotNull { (combo, arrow) -> combo?.let { "$arrow ${it.promptLabel()}" } }.joinToString(", ")
+}
+
+/** [diffs] as short lines for the prompt: a line per button, d-pad and stick; old bindings only when they weren't the normal ones. */
+internal fun bindingPromptLines(diffs: List<BindingDiff>): List<String> {
+    val byCode = diffs.associateBy { it.keyCode }
+    val grouped = DIRECTION_GROUPS.flatMap { it.codes }.toSet()
+    val buttons = diffs.filter { it.keyCode !in grouped }.map { diff ->
+        val was = diff.customBefore?.let { " (was ${it.promptLabel()})" }.orEmpty()
+        "${controllerInputName(diff.keyCode)}: ${diff.after.promptLabel()}$was"
+    }
+    val directions = DIRECTION_GROUPS.mapNotNull { group ->
+        val changed = group.codes.map { byCode[it] }
+        if (changed.all { it == null }) return@mapNotNull null
+        val was = if (changed.any { it?.customBefore != null }) {
+            " (was ${group.describe(changed.map { diff -> diff?.let { it.before ?: it.default } })})"
+        } else {
+            ""
+        }
+        "${group.label}: ${group.describe(changed.map { it?.after })}$was"
+    }
+    return buttons + directions
+}
+
+/** Roughly how many rows [lines] take in the notification, counting the ones that wrap. */
+internal fun promptRows(lines: List<String>): Int = lines.sumOf { (it.length + PROMPT_ROW_CHARS - 1) / PROMPT_ROW_CHARS }
+
+/** What a change comes down to: [changes] is one "input: before → after" line each, [prompt] the short version for the user. */
+private data class ChangeSummary(val changes: List<String>, val prompt: List<String>)
+
+/** Everything [change] would really change. */
+private fun summarize(defaults: DefaultBindings, profile: ControlsProfile, change: ControllerChange): ChangeSummary {
+    val wildcard = profile.controllers.firstOrNull { it.id == WILDCARD_CONTROLLER }
+    val diffs = change.bindings.mapNotNull { (keyCode, requested) ->
+        val default = defaults.combo(keyCode)
+        // Without any bindings the default ones apply, and are written along with the change.
+        val before = if (wildcard == null) default else wildcard.getControllerBinding(keyCode)?.bindingCombo
+        BindingDiff(keyCode, before, requested ?: default, default).takeIf { it.before != it.after }
+    }
+    val changes = diffs.mapTo(mutableListOf()) {
+        "${controllerInputName(it.keyCode)}: ${it.before?.display() ?: "-"} → ${it.after.display()}"
+    }
+    val prompt = bindingPromptLines(diffs).toMutableList()
+
+    val tuningOn = profile.isStickTuningConfigured
+    fun stick(name: String, label: String, now: StickSettings, wanted: StickChange) {
+        val settings = mutableListOf<String>()
+        fun <T> setting(id: String, before: T, after: T?, show: (T) -> String = { it.toString() }) {
+            // Until stick settings are on, the stored values aren't in effect, so writing the same one is a change.
+            if (after == null || (tuningOn && after == before)) return
+            changes += "$name $id: ${if (tuningOn) show(before) else "-"} → ${show(after)}"
+            settings += if (tuningOn) "$id ${show(before)} → ${show(after)}" else "$id ${show(after)}"
+        }
+        setting("deadzone", now.deadzone, wanted.deadzone)
+        setting("sensitivity", now.sensitivity, wanted.sensitivity)
+        setting("deadzoneMode", now.deadzoneMode, wanted.deadzoneMode) { it.jsonName }
+        setting("digitalMode", now.digitalMode, wanted.digitalMode) { it.jsonName }
+        if (settings.isNotEmpty()) prompt += "$label settings: ${settings.joinToString()}"
+    }
+    val before = changes.size
+    stick("leftStick", "left stick", profile.leftStick(), change.leftStick)
+    stick("rightStick", "right stick", profile.rightStick(), change.rightStick)
+    if (!tuningOn && changes.size > before) prompt += "turns on stick settings for both sticks"
+    change.cursorSpeed?.let {
+        if (it != profile.cursorSpeed) {
+            changes += "cursorSpeed: ${profile.cursorSpeed} → $it"
+            prompt += "mouse speed: ${profile.cursorSpeed} → $it"
+        }
+    }
+    return ChangeSummary(changes, prompt)
 }
 
 /** Writes [change] to this game's own profile and, when it's running, uses it from now on. */
@@ -421,8 +544,9 @@ fun Server.registerControllerConfigTools(context: Context) {
         name = "set_controller_config",
         title = "Set controller config",
         description = "Changes what the physical controller does in the running game, or in another one by containerId. " +
-            "Give everything to change in one call: the user is shown the list on the device and must tap Allow " +
-            "within 60 s, or nothing is changed. Everything not mentioned stays as it is. A running game uses " +
+            "The user is shown the list on the device and must tap Allow within 60 s, or nothing is changed. " +
+            "Give related changes in one call, but the list has to fit in the prompt: about $MAX_PROMPT_ROWS rows, one per " +
+            "button and one for the whole d-pad or a whole stick. A longer one is refused, so split it. Everything not mentioned stays as it is. A running game uses " +
             "the change right away, and it's kept for this game only. Read get_controller_config first. " +
             "Binding names: KEY_ plus a key (KEY_A, KEY_1, KEY_F1, KEY_SPACE, KEY_ENTER, KEY_ESC, KEY_UP, KEY_CTRL_L, " +
             "KEY_SHIFT_L, KEY_ALT_L, KEY_KP_0, …); MOUSE_LEFT_BUTTON, MOUSE_RIGHT_BUTTON, MOUSE_MIDDLE_BUTTON, " +
@@ -489,8 +613,8 @@ fun Server.registerControllerConfigTools(context: Context) {
             val target = controlsTarget(appContext, containerId)
             // Kept across the prompt, so a game that's started meanwhile isn't changed instead.
             val targetId = target.container.id
-            val lines = target.access { changeLines(defaults, profile(), change) }
-            if (lines.isEmpty()) {
+            val summary = target.access { summarize(defaults, profile(), change) }
+            if (summary.changes.isEmpty()) {
                 return@runTool target.access {
                     buildJsonObject {
                         put("changed", false)
@@ -499,12 +623,22 @@ fun Server.registerControllerConfigTools(context: Context) {
                 }
             }
 
+            val rows = promptRows(summary.prompt)
+            if (rows > MAX_PROMPT_ROWS) {
+                return@runTool toolError(
+                    "Too much for one prompt: the list would take about $rows rows on the device and $MAX_PROMPT_ROWS fit. " +
+                        "Nothing was changed. Split it into several calls; the d-pad and each stick take one row as a whole:\n" +
+                        summary.prompt.joinToString("\n"),
+                )
+            }
+
             val localized = LocaleHelper.applyLanguage(appContext, PrefManager.appLanguage)
             val gameName = ContainerUtils.resolveGameName(targetId)
             val approved = McpApprovals.confirm(
                 appContext,
                 title = localized.getString(R.string.mcp_controls_change_title, gameName),
-                text = localized.getString(R.string.mcp_controls_change_text, "$gameName ($targetId)", lines.joinToString("\n")),
+                // Only the list: the game is in the title, and the rows are needed.
+                text = summary.prompt.joinToString("\n"),
                 what = "set controls of $targetId",
                 canAllowAll = true,
             )
@@ -513,14 +647,14 @@ fun Server.registerControllerConfigTools(context: Context) {
             // The game may have been closed or started, or its controls edited, while the prompt was open.
             val latest = controlsTarget(appContext, targetId)
             latest.access {
-                if (changeLines(defaults, profile(), change) != lines) {
+                if (summarize(defaults, profile(), change) != summary) {
                     toolError("The controls changed on the device while waiting for approval; nothing was changed. Read them again and retry.")
                 } else {
                     val profile = write(appContext, defaults, change)
-                    Timber.tag(TAG).i("set_controller_config %s: %d changes, live=%s", targetId, lines.size, live)
+                    Timber.tag(TAG).i("set_controller_config %s: %d changes, live=%s", targetId, summary.changes.size, live)
                     buildJsonObject {
                         put("changed", true)
-                        put("changes", buildJsonArray { lines.forEach { add(JsonPrimitive(it)) } })
+                        put("changes", buildJsonArray { summary.changes.forEach { add(JsonPrimitive(it)) } })
                         putControls(this@access, profile)
                     }
                 }
