@@ -58,6 +58,7 @@ object GameFixesRegistry {
         STEAM_Fix_4157840,
         STEAM_Fix_4320000,
         STEAM_Fix_990080,
+        STEAM_Fix_287310,
         EPIC_Fix_b1b4e0b67a044575820cb5e63028dcae,
         EPIC_Fix_dabb52e328834da7bbe99691e374cb84,
         EPIC_Fix_e345fdb9186645a48d30c3f85a8951dc,
