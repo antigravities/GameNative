@@ -773,6 +773,11 @@ public class Container {
         return new File(rootDir, ".container");
     }
 
+    /** Copy of the config file from the last save, used when the config file can't be read. */
+    public File getConfigBackupFile() {
+        return new File(rootDir, ".container.bak");
+    }
+
     public File getDesktopDir() {
         return new File(rootDir, ".wine/drive_c/users/"+ImageFs.USER+"/Desktop/");
     }
@@ -982,7 +987,12 @@ public class Container {
             if (RUNTIME_WEBVIEW.equals(runtime)) data.put("runtime", runtime);
 
             if (!WineInfo.isMainWineVersion(wineVersion)) data.put("wineVersion", wineVersion);
-            return FileUtils.writeString(getConfigFile(), data.toString());
+            String content = data.toString();
+            if (!FileUtils.writeString(getConfigFile(), content)) return false;
+            if (!FileUtils.writeString(getConfigBackupFile(), content)) {
+                Log.w("Container", "Failed to back up the config of " + id);
+            }
+            return true;
         }
         catch (JSONException e) {
             Log.e("Container", "Failed to save data: " + e);
