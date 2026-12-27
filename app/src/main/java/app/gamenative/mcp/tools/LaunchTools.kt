@@ -18,6 +18,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
+import org.json.JSONObject
 import timber.log.Timber
 
 private const val TAG = "McpLaunchTools"
@@ -25,6 +26,55 @@ private val ENV_KEY = Regex("[A-Za-z_][A-Za-z0-9_]*")
 
 private val launchAnnotations = ToolAnnotations(readOnlyHint = false, destructiveHint = false, idempotentHint = false)
 private val stopAnnotations = ToolAnnotations(readOnlyHint = false, destructiveHint = true, idempotentHint = true)
+
+/**
+ * Settings launch_game can replace for one launch. All of them are read again on every launch, so
+ * nothing of them stays behind. Left out: the Proton version and other settings that change what's
+ * in the container, and envVars and execArgs, which have their own arguments.
+ */
+private val LAUNCH_CONFIG_KEYS = listOf(
+    "screenSize",
+    "graphicsDriver",
+    "graphicsDriverVersion",
+    "graphicsDriverConfig",
+    "rendererPresentMode",
+    "displayRendererMode",
+    "useDRI3",
+    "dxwrapper",
+    "dxwrapperConfig",
+    "emulator",
+    "fexcoreVersion",
+    "fexcorePreset",
+    "box64Version",
+    "box64Preset",
+    "audioDriver",
+    "pulseaudioLowLatency",
+    "gnaudioLowLatency",
+    "cpuList",
+    "cpuListWoW64",
+    "startupSelection",
+    "inputType",
+    "dinputMapperType",
+    "sdlControllerAPI",
+    "showFPS",
+)
+
+/** Left out of the saved config while they're empty. */
+private val OPTIONAL_CONFIG_KEYS = setOf("graphicsDriverConfig", "dxwrapperConfig")
+
+/** The requested one-off settings that differ from the [saved] config, with the types the config needs. */
+internal fun launchConfig(requested: JsonObject, saved: JsonObject): JsonObject {
+    val changes = requested.mapValues { (key, value) ->
+        if (key !in LAUNCH_CONFIG_KEYS) {
+            throw ToolArgumentException("'$key' can't be changed for one launch. Possible: ${LAUNCH_CONFIG_KEYS.joinToString()}")
+        }
+        val current = saved[key]
+            ?: JsonPrimitive("").takeIf { key in OPTIONAL_CONFIG_KEYS }
+            ?: throw ToolArgumentException("'$key' is not in this container's config (see get_container_config)")
+        coerceToType(key, current, value)
+    }
+    return JsonObject(changes.filter { (key, value) -> saved[key] != value })
+}
 
 private fun sessionRunning() = PluviaApp.xEnvironment != null
 
@@ -50,7 +100,8 @@ fun Server.registerLaunchTools(context: Context) {
         title = "Launch game",
         description = "Launches an installed game with one-off overrides that are NOT saved to its " +
             "container: extra env vars (override the container's and the app's), exec args " +
-            "(replace the container's for this run) and WINEDEBUG channels. Output is written to " +
+            "(replace the container's for this run), container settings such as the driver, DXVK version, " +
+            "resolution or emulator (config), and WINEDEBUG channels. Output is written to " +
             "wine_debug.log (read_wine_log) unless captureLog is false. Returns immediately; poll " +
             "get_game_status. GameNative must be open in the foreground on the device and no game " +
             "may be running.",
@@ -63,6 +114,17 @@ fun Server.registerLaunchTools(context: Context) {
                     put("description", "Extra environment variables for this launch, e.g. {\"DXVK_HUD\": \"fps\"}.")
                 }
                 prop("execArgs", "string", "Command-line arguments for the game exe; replaces the container's for this run.")
+                putJsonObject("config") {
+                    put("type", "object")
+                    put(
+                        "description",
+                        "Container settings to use for this launch instead of the saved ones, with the keys and " +
+                            "complete values get_container_config shows, e.g. {\"screenSize\": \"640x480\", " +
+                            "\"emulator\": \"Box64\"}. Possible keys: ${LAUNCH_CONFIG_KEYS.joinToString()}. Changes " +
+                            "made to these in the in-game menus aren't saved either. Pick versions from " +
+                            "list_installed_components; the app may download others before launching.",
+                    )
+                }
                 prop("wineDebug", "string", "WINEDEBUG value for this run, e.g. \"+seh,+loaddll\" or \"warn+all\".")
                 prop("captureLog", "boolean", "Write Wine/Box64 output to wine_debug.log (default true).")
             },
@@ -92,13 +154,43 @@ fun Server.registerLaunchTools(context: Context) {
                 return@runTool toolError("'$appId' is not an installed game (see list_installed_games)")
             }
 
-            McpLaunchSession.request(McpLaunchSession.Request(appId, env, wineDebug, captureLog))
-            Timber.tag(TAG).i("launch_game %s: env keys=%s, execArgs set=%s, wineDebug=%s", appId, env.keys, execArgs != null, wineDebug)
+            var savedConfig = JsonObject(emptyMap())
+            var config = JsonObject(emptyMap())
+            request.params.arguments?.get("config")?.takeUnless { it is JsonNull }?.let { value ->
+                val requested = value as? JsonObject ?: throw ToolArgumentException("'config' must be an object of key: value")
+                // The file, not the container: that has the last request's settings while it's pending.
+                savedConfig = readConfig(findContainer(appContext, appId).configFile)
+                config = launchConfig(requested, savedConfig)
+            }
+
+            McpLaunchSession.request(
+                McpLaunchSession.Request(
+                    appId,
+                    env,
+                    wineDebug,
+                    captureLog,
+                    config = config.takeIf { it.isNotEmpty() }?.let { JSONObject(it.toString()) },
+                ),
+            )
+            Timber.tag(TAG).i(
+                "launch_game %s: env keys=%s, execArgs set=%s, wineDebug=%s, config=%s",
+                appId, env.keys, execArgs != null, wineDebug, config,
+            )
             withContext(Dispatchers.Main) {
                 PluviaApp.events.emit(AndroidEvent.ExternalGameLaunch(appId, execArgs))
             }
             buildJsonObject {
                 put("launching", appId)
+                if (config.isNotEmpty()) {
+                    putJsonObject("configForThisLaunch") {
+                        config.forEach { (key, value) ->
+                            putJsonObject(key) {
+                                put("saved", savedConfig[key] ?: JsonNull)
+                                put("thisLaunch", value)
+                            }
+                        }
+                    }
+                }
                 put(
                     "note",
                     "Launch requested. The app may still show sign-in, download or sync dialogs on the " +

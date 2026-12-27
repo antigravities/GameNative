@@ -3041,7 +3041,8 @@ fun preLaunchApp(
             Timber.tag("GameFixes").w(e, "Game fixes failed in preLaunchApp")
         }
 
-        if (!bootToContainer && !useTemporaryOverride) {
+        // One-off settings aren't the ones it would be tuning.
+        if (!bootToContainer && !useTemporaryOverride && McpLaunchSession.configOverrides(appId) == null) {
             OptimizeController.beforeLaunch(context, appId, container) { progress, label ->
                 setLoadingMessage(context.getString(R.string.main_downloading_entry, label))
                 setLoadingProgress(if (progress < 0) -1f else progress)

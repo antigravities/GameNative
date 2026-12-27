@@ -1,11 +1,13 @@
 package app.gamenative.mcp
 
 import android.os.SystemClock
+import org.json.JSONObject
 
 /**
  * One-off launch settings requested over MCP. They are injected into the launch environment by
- * XServerScreen and never written to the container. A request is consumed by the first launch of
- * the same app and expires after [TTL_MS], so a launch that stalls can't leak into a later manual one.
+ * XServerScreen, or for [Request.config] into the container when it's loaded, and never saved. A
+ * request is consumed by the first launch of the same app and expires after [TTL_MS], so a launch
+ * that stalls can't leak into a later manual one.
  */
 object McpLaunchSession {
     private const val TTL_MS = 5 * 60 * 1000L
@@ -15,10 +17,15 @@ object McpLaunchSession {
         val env: Map<String, String>,
         val wineDebug: String?,
         val captureLog: Boolean,
+        /** Container config values for this launch by key, as in the .container file; null when none. */
+        val config: JSONObject? = null,
         val requestedAt: Long = SystemClock.elapsedRealtime(),
     )
 
     private var pending: Request? = null
+
+    /** [Request.config] of the running session. */
+    private var activeConfig: JSONObject? = null
 
     /** App id of the running session started over MCP; null when none. */
     @Volatile
@@ -41,6 +48,7 @@ object McpLaunchSession {
         if (request.appId != appId) return null
         pending = null
         launchedAppId = appId
+        activeConfig = request.config
         return request
     }
 
@@ -48,8 +56,19 @@ object McpLaunchSession {
     fun pendingAppId(): String? =
         pending?.takeIf { SystemClock.elapsedRealtime() - it.requestedAt <= TTL_MS }?.appId
 
+    /** The config values to use for [containerId] instead of the saved ones while it's launching or running. */
+    @JvmStatic
+    @Synchronized
+    fun configOverrides(containerId: String): JSONObject? = when (containerId) {
+        pendingAppId() -> pending?.config
+        launchedAppId -> activeConfig
+        else -> null
+    }
+
     /** Called when a game session ends. */
+    @Synchronized
     fun onSessionEnded() {
         launchedAppId = null
+        activeConfig = null
     }
 }

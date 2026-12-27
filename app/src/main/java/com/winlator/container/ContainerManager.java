@@ -6,6 +6,7 @@ import android.util.Log;
 
 // import com.winlator.R;
 import app.gamenative.R;
+import app.gamenative.mcp.McpLaunchSession;
 import app.gamenative.utils.downloader.ContainerFilesDownloaderKt;
 import app.gamenative.utils.downloader.ProgressCallback;
 import com.winlator.box86_64.Box86_64Preset;
@@ -89,7 +90,9 @@ public class ContainerManager {
                 Log.w("ContainerManager", file.getName() + " is empty for container " + containerId);
                 return null;
             }
-            container.loadData(new JSONObject(content));
+            JSONObject overrides = McpLaunchSession.configOverrides(containerId);
+            if (overrides != null) container.loadDataForLaunch(new JSONObject(content), overrides);
+            else container.loadData(new JSONObject(content));
             return container;
         } catch (Exception e) {
             // Catch ALL exceptions, so one bad container doesn't stop the others from loading

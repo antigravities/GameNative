@@ -33,7 +33,7 @@ private val LOCKED_KEYS = setOf("id")
 
 private val writeAnnotations = ToolAnnotations(readOnlyHint = false, destructiveHint = true, idempotentHint = true)
 
-private fun readConfig(file: File): JsonObject = Json.parseToJsonElement(file.readText()).jsonObject
+internal fun readConfig(file: File): JsonObject = Json.parseToJsonElement(file.readText()).jsonObject
 
 private fun JsonElement.display(): String {
     val text = if (this is JsonPrimitive && isString) content else toString()
@@ -45,7 +45,7 @@ private fun JsonElement.display(): String {
  * string key, "true" -> true for a boolean key). Throws if the types can't match: a key of the
  * wrong type would fail or be dropped when the container is loaded.
  */
-private fun coerceToType(key: String, current: JsonElement, requested: JsonElement): JsonElement {
+internal fun coerceToType(key: String, current: JsonElement, requested: JsonElement): JsonElement {
     fun mismatch(): Nothing = throw ToolArgumentException(
         "'$key' holds ${current.kindName()}; got ${requested.kindName()}",
     )

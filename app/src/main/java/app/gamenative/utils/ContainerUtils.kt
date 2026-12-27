@@ -1015,6 +1015,7 @@ object ContainerUtils {
         if (saveToDisk) {
             // Mark that config has been changed, so we can show feedback dialog after next game run
             container.putExtra("config_changed", "true")
+            container.keepEditedLaunchOverrides()
             container.saveData()
         }
         Timber.d("Set container.execArgs to '${containerData.execArgs}'")
