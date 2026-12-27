@@ -17,11 +17,11 @@ import java.io.BufferedWriter;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
-import java.io.FileWriter;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.io.OutputStreamWriter;
 import java.io.RandomAccessFile;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
@@ -101,9 +101,13 @@ public abstract class FileUtils {
                                         getBasename(file.getPath()));
 
         boolean success = false;
-        try (BufferedWriter bw = new BufferedWriter(new FileWriter(tempFile))) {
+        try (FileOutputStream fos = new FileOutputStream(tempFile);
+             BufferedWriter bw = new BufferedWriter(new OutputStreamWriter(fos, StandardCharsets.UTF_8))) {
             bw.write(data);
             bw.flush();
+            // The rename can reach the disk before the data does. If the device loses power in between,
+            // the old file is gone and the new one is empty or all zeros.
+            fos.getFD().sync();
             success = true;
         }
         catch (IOException e) {
