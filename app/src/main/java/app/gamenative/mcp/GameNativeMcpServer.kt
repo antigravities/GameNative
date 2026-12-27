@@ -5,6 +5,7 @@ import app.gamenative.BuildConfig
 import app.gamenative.mcp.tools.registerComponentTools
 import app.gamenative.mcp.tools.registerConfigTools
 import app.gamenative.mcp.tools.registerContainerFileTools
+import app.gamenative.mcp.tools.registerControllerConfigTools
 import app.gamenative.mcp.tools.registerDeviceTools
 import app.gamenative.mcp.tools.registerDownloadTools
 import app.gamenative.mcp.tools.registerGameTools
@@ -53,6 +54,7 @@ object GameNativeMcpServer {
         registerProcessTools()
         registerScreenshotTools(context)
         registerInputTools(context)
+        registerControllerConfigTools(context)
     }
 
     internal fun tokenInstructions(token: String): String =
