@@ -25,7 +25,7 @@ class SessionRecordTest {
     @Test
     fun readsTheHeaderSummaryAndLastSamples() {
         val session = SessionRecord.read(
-            log(start, sample(2000, 60), sample(3000, 30, "71"), sample(4000, 30), """{"event":"end","atMs":4500}"""),
+            log(start, sample(2000, 41469), sample(3000, 60, "71"), sample(4000, 58), """{"event":"end","atMs":4500}"""),
             keepMs = 1000,
         )
 
@@ -34,7 +34,7 @@ class SessionRecordTest {
         assertEquals(4500L, session.endedMs)
         assertEquals(4000L, session.lastSampleMs)
         assertEquals(3, session.sampleCount)
-        assertEquals(40.0, session.avgFps!!, 0.001)
+        assertEquals(60.0, session.medianFps!!, 0.001)
         assertEquals(71.0, session.maxCpuTempC!!, 0.001)
         assertNull(session.maxGpuTempC)
         assertEquals(200.0, session.minMemAvailableMb!!, 0.001)

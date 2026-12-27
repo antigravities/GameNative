@@ -96,7 +96,7 @@ private fun JsonObjectBuilder.putSession(context: Context, file: File, session: 
         put("deviceStartedAgain", Instant.ofEpochMilli(bootedAt).toString())
     }
     put("samples", session.sampleCount)
-    put("avgFps", session.avgFps)
+    put("medianFps", session.medianFps)
     put("maxCpuTempC", session.maxCpuTempC)
     put("maxGpuTempC", session.maxGpuTempC)
     put("minMemFreeMb", session.minMemAvailableMb)
@@ -109,7 +109,7 @@ fun Server.registerSessionTools(context: Context) {
     addTool(
         name = "list_game_sessions",
         title = "List recorded game sessions",
-        description = "Lists the last game sessions with recorded metrics, newest first: game, times, average fps, " +
+        description = "Lists the last game sessions with recorded metrics, newest first: game, times, median fps, " +
             "highest temperatures, lowest free memory, and how it ended. ended is running, clean, app_died (Android " +
             "recorded why in exitReason, e.g. LOW_MEMORY), device_restarted (the device went down or was restarted " +
             "before the session was closed; compare lastSample with deviceStartedAgain) or unknown (e.g. GameNative " +
