@@ -35,6 +35,8 @@ public abstract class ProcessHelper {
     private static final byte SIGSTOP = 19;
     private static final byte SIGTERM = 15;
     private static final byte SIGKILL = 9;
+    /** For stopWineServer() on exit, which runs on the main thread. */
+    public static final long WINESERVER_EXIT_TIMEOUT_MS = 1500;
 
     /** Set true when a pause sweep is in progress; cleared by resumeAllWineProcesses() so the
      *  background verification thread does not re-stop processes that were already resumed. */
@@ -603,22 +605,57 @@ public abstract class ProcessHelper {
 
     /** True while a wineserver is serving a prefix; a `wineserver -k` / `-w` client does not count. */
     public static boolean isWineServerRunning() {
+        return !listWineServers().isEmpty();
+    }
+
+    private static List<Integer> listWineServers() {
+        List<Integer> servers = new ArrayList<>();
         String[] pids = new File("/proc").list((dir, name) -> name.matches("[0-9]+"));
-        if (pids == null) return false;
+        if (pids == null) return servers;
         for (String pid : pids) {
-            String cmdline;
-            try (FileInputStream in = new FileInputStream("/proc/" + pid + "/cmdline")) {
-                byte[] buffer = new byte[1024];
-                int read = in.read(buffer);
-                if (read <= 0) continue;
-                cmdline = new String(buffer, 0, read);
-            }
-            catch (IOException e) {
-                continue;
-            }
-            if (isWineServerCmdline(cmdline.split("\0"))) return true;
+            if (isWineServer(Integer.parseInt(pid))) servers.add(Integer.parseInt(pid));
         }
-        return false;
+        return servers;
+    }
+
+    private static boolean isWineServer(int pid) {
+        try (FileInputStream in = new FileInputStream("/proc/" + pid + "/cmdline")) {
+            byte[] buffer = new byte[1024];
+            int read = in.read(buffer);
+            return read > 0 && isWineServerCmdline(new String(buffer, 0, read).split("\0"));
+        }
+        catch (IOException e) {
+            return false;
+        }
+    }
+
+    /**
+     * Asks wineserver to exit and waits for it, up to {@code timeoutMs}. It only writes the registry
+     * to disk every 30 seconds and when it exits, so killing it loses whatever a game saved there last.
+     */
+    public static void stopWineServer(long timeoutMs) {
+        List<Integer> servers = listWineServers();
+        if (servers.isEmpty()) return;
+        for (int pid : servers) {
+            terminateProcess(pid);
+            // A paused server can't handle the signal.
+            resumeProcess(pid);
+        }
+
+        long deadlineMs = System.currentTimeMillis() + timeoutMs;
+        while (servers.stream().anyMatch(ProcessHelper::isWineServer)) {
+            if (System.currentTimeMillis() >= deadlineMs) {
+                Log.w("ProcessHelper", "wineserver still running after " + timeoutMs + "ms, recent registry changes may be lost");
+                return;
+            }
+            try {
+                Thread.sleep(20);
+            }
+            catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
     }
 
     static boolean isWineServerCmdline(String[] args) {

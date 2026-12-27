@@ -230,6 +230,7 @@ public class BionicProgramLauncherComponent extends GuestProgramLauncherComponen
         }
         synchronized (lock) {
             if (pid != -1) {
+                ProcessHelper.stopWineServer(ProcessHelper.WINESERVER_EXIT_TIMEOUT_MS);
                 Process.killProcess(pid);
                 Log.d("BionicProgramLauncherComponent", "Stopped process " + pid);
                 List<ProcessHelper.ProcessInfo> subProcesses = ProcessHelper.listSubProcesses();
