@@ -2,6 +2,7 @@ package app.gamenative.powercontrol.metrics
 
 import android.content.Context
 import android.hardware.display.DisplayManager
+import android.provider.Settings
 import android.view.Display
 import app.gamenative.PluviaApp
 import app.gamenative.powercontrol.PowerBaselineScripts
@@ -17,6 +18,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 import timber.log.Timber
 
 /**
@@ -34,7 +36,8 @@ object PerformanceMetricsCollector {
     private const val SLOW_FRAME_FACTOR = 1.5
     private const val LOG_EVERY_N_SAMPLES = 10
     private const val MAX_LOG_BYTES = 20L * 1024L * 1024L
-    private const val MAX_SESSION_FILES = 5
+    private const val MAX_SESSION_FILES = 10
+    private const val LOG_PREFIX = "metrics-"
     private const val DEFAULT_REFRESH_RATE = 60f
     private const val THERMAL_EVERY_N_SAMPLES = 20
     private const val SESSION_SAMPLE_EVERY_N_SAMPLES = 2
@@ -52,10 +55,11 @@ object PerformanceMetricsCollector {
     private var repeatWindowKey: List<Int>? = null
     private var repeatWindowStartNs = 0L
 
-    private val sessionLog = JsonlSessionLog(TAG, "metrics-", MAX_LOG_BYTES, MAX_SESSION_FILES)
+    private val sessionLog = JsonlSessionLog(TAG, LOG_PREFIX, MAX_LOG_BYTES, MAX_SESSION_FILES)
     private var sampleCount = 0L
     private var displayRefreshRate = DEFAULT_REFRESH_RATE
     private var appContext: Context? = null
+    private var vitals = DeviceVitals()
 
     @Volatile
     private var paused = false
@@ -95,7 +99,8 @@ object PerformanceMetricsCollector {
     val refreshRateHz: Float
         get() = displayRefreshRate
 
-    fun start(context: Context, sessionStartMillis: Long = System.currentTimeMillis()) {
+    /** [gameId] is the container id, e.g. STEAM_123. */
+    fun start(context: Context, gameId: String?, sessionStartMillis: Long = System.currentTimeMillis()) {
         if (isRunning) return
 
         val appContext = context.applicationContext
@@ -117,7 +122,8 @@ object PerformanceMetricsCollector {
         PowerTelemetry.start()
         SessionProcessTelemetry.start(appContext)
         SessionPerfSampler.start()
-        openLog(appContext, sessionStartMillis)
+        vitals = DeviceVitals()
+        openLog(appContext, gameId, sessionStartMillis)
 
         val gpuPaths = SystemMetricsSources.gpuUsagePaths()
         Timber.tag(TAG).i(
@@ -268,7 +274,10 @@ object PerformanceMetricsCollector {
                 )
             }.onFailure { Timber.tag(TAG).w(it, "Session sample failed") }
         }
+        if (sessionSampleTick) appContext?.let { context -> runCatching { DeviceVitals.read(context) }.onSuccess { vitals = it } }
         appendLog(snapshot, bottleneck, coreMax, coreLoads)
+        // Once a second, so the end of the log is still there if the device loses power.
+        if (sessionSampleTick) sessionLog.sync()
 
         sampleCount++
         if (sampleCount % LOG_EVERY_N_SAMPLES == 0L) {
@@ -344,8 +353,25 @@ object PerformanceMetricsCollector {
         return File(parent, PowerBaselineScripts.DIRECTORY_NAME)
     }
 
-    private fun openLog(context: Context, sessionStartMillis: Long) {
+    /** The logs of the last sessions, newest first; [SessionRecord] reads them. */
+    fun sessionFiles(context: Context): List<File> =
+        metricsDirectory(context)
+            .listFiles { file -> file.isFile && file.name.startsWith(LOG_PREFIX) && file.name.endsWith(".jsonl") }
+            .orEmpty()
+            .sortedByDescending { it.name.removePrefix(LOG_PREFIX).removeSuffix(".jsonl").toLongOrNull() ?: 0L }
+
+    /** How often the device has been started; null if it doesn't say. */
+    fun bootCount(context: Context): Int? =
+        runCatching { Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT) }.getOrNull()
+
+    private fun openLog(context: Context, gameId: String?, sessionStartMillis: Long) {
         sessionLog.open(metricsDirectory(context), sessionStartMillis)
+        val start = JSONObject()
+            .put("event", SessionRecord.START_EVENT)
+            .put("atMs", sessionStartMillis)
+            .put("game", gameId ?: JSONObject.NULL)
+            .put("bootCount", bootCount(context) ?: JSONObject.NULL)
+        sessionLog.append(start.toString())
     }
 
     private fun appendLog(snapshot: MetricsSnapshot, bottleneck: Bottleneck, coreMax: Int?, coreLoads: List<Int?>?) {
@@ -359,7 +385,9 @@ object PerformanceMetricsCollector {
                 "\"frameTimeMaxMs\":%.2f,\"slowFrameCount\":%d,\"totalFrameCount\":%d," +
                 "\"cpuUsagePercent\":%s,\"cpuUsageSource\":\"%s\",\"gpuUsagePercent\":%s," +
                 "\"gpuClockMhz\":%s,\"cpuTempC\":%s,\"gpuTempC\":%s,\"bottleneck\":\"%s\",\"coreMaxPercent\":%s,\"coreLoads\":%s," +
-                "\"cpuClustersMhz\":%s,\"cpuClustersCapMhz\":%s}",
+                "\"cpuClustersMhz\":%s,\"cpuClustersCapMhz\":%s," +
+                "\"memAvailableMb\":%s,\"swapFreeMb\":%s,\"batteryPercent\":%s,\"batteryTempC\":%s," +
+                "\"batteryMv\":%s,\"batteryMa\":%s}",
             snapshot.timestampMs,
             snapshot.fps,
             snapshot.frameTimeP50Ms,
@@ -378,6 +406,13 @@ object PerformanceMetricsCollector {
             coreLoads?.joinToString(",", "[", "]") { it?.toString() ?: "null" } ?: "null",
             clusterMhz { it.first },
             clusterMhz { it.second },
+            // %s prints null as null, which is what JSON wants.
+            vitals.memAvailableMb,
+            vitals.swapFreeMb,
+            vitals.batteryPercent,
+            vitals.batteryTempC,
+            vitals.batteryMv,
+            vitals.batteryMa,
         )
     }
 
@@ -386,7 +421,8 @@ object PerformanceMetricsCollector {
         PowerTelemetry.latestClusterFreqs.joinToString(",", "[", "]") { value(it)?.let { khz -> (khz / 1000).toString() } ?: "null" }
 
     private fun closeLog() {
-        sessionLog.close()
+        val end = JSONObject().put("event", SessionRecord.END_EVENT).put("atMs", System.currentTimeMillis())
+        sessionLog.close(lastLine = end.toString())
     }
 }
 
