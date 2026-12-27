@@ -1,5 +1,7 @@
 package app.gamenative.mcp
 
+import android.view.KeyEvent
+import app.gamenative.mcp.tools.CONTROLLER_INPUTS
 import app.gamenative.mcp.tools.DEFAULT_PAD_HOLD_MS
 import app.gamenative.mcp.tools.InputStep
 import app.gamenative.mcp.tools.MAX_INPUT_STEPS
@@ -11,8 +13,10 @@ import app.gamenative.mcp.tools.PressAction
 import app.gamenative.mcp.tools.ToolArgumentException
 import app.gamenative.mcp.tools.parseInputSteps
 import app.gamenative.mcp.tools.parseKeyName
+import app.gamenative.mcp.tools.plainPadButton
 import app.gamenative.mcp.tools.setButton
 import app.gamenative.mcp.tools.stepWaitMs
+import app.gamenative.mcp.tools.stickPosition
 import com.winlator.inputcontrols.GamepadState
 import com.winlator.xserver.XKeycode
 import kotlinx.serialization.json.Json
@@ -160,5 +164,34 @@ class InputToolsTest {
         assertThrows(ToolArgumentException::class.java) { steps("""[{"type":"wait","ms":-1}]""") }
         assertThrows(ToolArgumentException::class.java) { steps("""[{"type":"scroll","direction":"up","amount":0}]""") }
         assertThrows(ToolArgumentException::class.java) { steps("""[{"type":"move","x":"10","y":2}]""") }
+    }
+
+    @Test fun controllerStepsUseBindingNames() {
+        val s = steps(
+            """[{"type":"controller","input":"rb"},{"type":"controller","input":"left_stick_up+dpad_left","action":"down","holdMs":5}]""",
+        )
+        assertEquals(InputStep.Controller(listOf(KeyEvent.KEYCODE_BUTTON_R1), PressAction.TAP, DEFAULT_PAD_HOLD_MS), s[0])
+        assertEquals(
+            InputStep.Controller(
+                listOf(CONTROLLER_INPUTS.getValue("left_stick_up"), KeyEvent.KEYCODE_DPAD_LEFT),
+                PressAction.DOWN,
+                5,
+            ),
+            s[1],
+        )
+        assertEquals(DEFAULT_PAD_HOLD_MS + PAD_RELEASE_MS, stepWaitMs(s[0]))
+        listOf("""{"type":"controller"}""", """{"type":"controller","input":"q"}""", """{"type":"controller","input":"lb+l1"}""").forEach {
+            assertThrows(ToolArgumentException::class.java) { steps("[$it]") }
+        }
+    }
+
+    @Test fun controllerInputsWithoutBindings() {
+        assertEquals(PadButton.RB, plainPadButton(KeyEvent.KEYCODE_BUTTON_R1))
+        assertEquals(PadButton.LEFT, plainPadButton(KeyEvent.KEYCODE_DPAD_LEFT))
+        assertNull(plainPadButton(CONTROLLER_INPUTS.getValue("left_stick_left")))
+        assertNull(plainPadButton(KeyEvent.KEYCODE_BUTTON_C))
+        val held = setOf(CONTROLLER_INPUTS.getValue("left_stick_up"), CONTROLLER_INPUTS.getValue("left_stick_right"))
+        assertEquals(1f to -1f, stickPosition(held, right = false))
+        assertEquals(0f to 0f, stickPosition(held, right = true))
     }
 }
