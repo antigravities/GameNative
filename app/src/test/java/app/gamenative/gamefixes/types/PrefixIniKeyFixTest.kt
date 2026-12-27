@@ -98,6 +98,39 @@ class PrefixIniKeyFixTest {
     }
 
     @Test
+    fun apply_leavesMissingFile_whenNotCreatingIt() {
+        val fix = PrefixIniKeyFix(relativePath, "DISPLAY", mapOf("renderer_type" to "DirectX12"), createIfMissing = false)
+        fun apply() = fix.apply(context, "2694490", tempDir.absolutePath, "A:\\", container)
+
+        assertFalse(apply())
+        assertFalse(target.exists())
+
+        target.parentFile?.mkdirs()
+        target.writeText("[DISPLAY]\nrenderer_type=Vulkan\n")
+        assertTrue(apply())
+        assertEquals("[DISPLAY]\nrenderer_type=DirectX12\n", target.readText(StandardCharsets.UTF_8))
+    }
+
+    @Test
+    fun steamFix322290_changesDefaultsAndSavedConfigOnly() {
+        val defaults = File(tempDir, "bin/gurumin.def")
+        val config = File(tempDir, ".wine/drive_c/users/xuser/Application Data/FALCOM/GURUMIN/config.ini")
+        fun apply() = STEAM_Fix_322290.apply(context, "322290", tempDir.absolutePath, "A:\\", container)
+        defaults.parentFile?.mkdirs()
+        defaults.writeText("[CONFIG]\r\nBGMDOUKI=1\r\nBGMVOL=50\r\n")
+
+        apply()
+        assertEquals("[CONFIG]\r\nBGMDOUKI=0\r\nBGMVOL=50\r\n", defaults.readText(StandardCharsets.UTF_8))
+        // A config.ini with only this in it would set everything else to 0.
+        assertFalse(config.exists())
+
+        config.parentFile?.mkdirs()
+        config.writeText("[CONFIG]\r\nBGMDOUKI=1\r\nBGMVOL=80\r\n[KEYCONFIG]\r\nKEY01=10\r\n")
+        apply()
+        assertEquals("[CONFIG]\r\nBGMDOUKI=0\r\nBGMVOL=80\r\n[KEYCONFIG]\r\nKEY01=10\r\n", config.readText(StandardCharsets.UTF_8))
+    }
+
+    @Test
     fun apply_keepsUtf16Encoding() {
         target.parentFile?.mkdirs()
         val bom = byteArrayOf(0xFF.toByte(), 0xFE.toByte())

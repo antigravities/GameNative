@@ -104,6 +104,21 @@ class PrefixFileFixTest {
     }
 
     @Test
+    fun apply_leavesExistingFile_whenKeepingIt() {
+        val relativePath = "users/xuser/Saved Games/Game/game.ini"
+        val target = File(tempDir, ".wine/drive_c/$relativePath")
+        val fix = PrefixFileFix(driveCRelativePath = relativePath, content = "new\n", keepExisting = true)
+        fun apply() = fix.apply(context, "207320", tempDir.absolutePath, "A:\\", container)
+
+        assertTrue(apply())
+        assertEquals("new\n", target.readText(StandardCharsets.UTF_8))
+
+        target.writeText("mine\n", StandardCharsets.UTF_8)
+        assertFalse(apply())
+        assertEquals("mine\n", target.readText(StandardCharsets.UTF_8))
+    }
+
+    @Test
     fun steamFix1962700_writesEngineIniToSubnauticaConfigPath() {
         val changed = STEAM_Fix_1962700.apply(
             context = context,

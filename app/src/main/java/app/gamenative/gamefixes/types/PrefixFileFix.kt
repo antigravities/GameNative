@@ -14,11 +14,13 @@ import timber.log.Timber
  *
  * Used for games that need a config dropped into the prefix (e.g. an Unreal
  * Engine `Engine.ini` under AppData) before they will run acceptably. The file
- * is only rewritten when its contents differ from [content].
+ * is only rewritten when its contents differ from [content], and with
+ * [keepExisting] never, so that changes to it stick.
  */
 class PrefixFileFix(
     private val driveCRelativePath: String,
     private val content: String,
+    private val keepExisting: Boolean = false,
 ) : GameFix {
     override fun apply(
         context: Context,
@@ -30,6 +32,9 @@ class PrefixFileFix(
         val target = File(container.rootDir, ".wine/drive_c/$driveCRelativePath")
         return runCatching {
             val current = ContainerFiles.resolve(container, "drive_c/$driveCRelativePath")
+            if (keepExisting && current?.isFile == true) {
+                return false
+            }
             val existing = if (current?.isFile == true) current.readText(StandardCharsets.UTF_8) else null
             if (existing == content) {
                 return false
