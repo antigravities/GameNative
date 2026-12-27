@@ -22,6 +22,7 @@ import app.gamenative.powercontrol.profiles.PerformancePreset
 import com.winlator.container.Container
 import com.winlator.core.ProcessHelper
 import com.winlator.winhandler.WinHandler
+import com.winlator.xenvironment.ImageFs
 import com.winlator.xserver.extensions.PresentExtension
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -238,7 +239,8 @@ object PowerManager {
     /**
      * Starts the metrics collector for the running game when something consumes it. The
      * collector samples every 500 ms and periodically scans /proc; the regular build always runs
-     * it, the minimal build only for the HUD, power control (tuner / fan) or the adaptive FPS cap.
+     * it, the minimal build only for the HUD, power control (tuner / fan), the adaptive FPS cap, or
+     * while Wine debug logs are on, so a crash being debugged has metrics to go with the log.
      * Idempotent; call again whenever one of those is switched on mid-game.
      */
     fun ensureMetricsCollector() {
@@ -247,8 +249,11 @@ object PowerManager {
             PrefManager.showFps ||
             isProfilePowerControlEnabled() ||
             currentProfile.adaptiveFpsCapEnabled ||
+            PrefManager.enableWineDebug ||
             externalMetricsDemand
-        if (wanted) PerformanceMetricsCollector.start(appContext)
+        if (wanted) {
+            PerformanceMetricsCollector.start(appContext, containerDir?.name?.removePrefix("${ImageFs.USER}-"))
+        }
     }
 
     /**
