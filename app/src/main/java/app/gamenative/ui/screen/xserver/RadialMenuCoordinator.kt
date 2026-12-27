@@ -83,6 +83,9 @@ class RadialMenuCoordinator(
         }
     }
 
+    /** The running game's container, the same instance the game screen changes and saves. */
+    val gameContainer: Container get() = container
+
     private var activeControlsProfile: ControlsProfile? = null
     private var inputControlsView: InputControlsView? = null
     private var touchpadView: TouchpadView? = null

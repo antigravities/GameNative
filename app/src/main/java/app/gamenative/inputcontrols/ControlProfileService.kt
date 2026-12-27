@@ -130,7 +130,8 @@ object ControlProfileService {
         return createWorkingProfile(context, container, manager, selected)
     }
 
-    private fun selectedProfile(container: Container, manager: InputControlsManager): ControlsProfile? {
+    /** The profile [container] uses: its selected one, else the default. Null only when there are no profiles. */
+    internal fun selectedProfile(container: Container, manager: InputControlsManager): ControlsProfile? {
         val selectedId = container.getExtra("profileId", "0").toIntOrNull() ?: 0
         return manager.getProfile(selectedId) ?: manager.getProfile(0) ?: manager.profiles.firstOrNull()
     }
