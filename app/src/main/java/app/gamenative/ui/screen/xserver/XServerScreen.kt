@@ -993,6 +993,7 @@ fun XServerScreen(
         applyFpsLimiterToEngines(effectiveFpsLimit())
     }
 
+    // Runs whenever the HUD's text changes, so it must not save anything. Dragging does that.
     fun restorePerformanceHudPosition() {
         val host = ui.performanceHudHost ?: return
         val hud = ui.performanceHudView ?: return
@@ -1006,9 +1007,6 @@ fun XServerScreen(
 
         hud.x = if (savedX in 0f..1f) maxX * savedX else margin.coerceAtMost(maxX)
         hud.y = if (savedY in 0f..1f) maxY * savedY else margin.coerceAtMost(maxY)
-
-        PrefManager.performanceHudXFraction = if (maxX > 0f) hud.x / maxX else 0f
-        PrefManager.performanceHudYFraction = if (maxY > 0f) hud.y / maxY else 0f
     }
 
     fun movePerformanceHud(rawX: Float, rawY: Float, save: Boolean) {
