@@ -1,14 +1,18 @@
 package app.gamenative.mcp
 
 import android.view.KeyEvent
+import app.gamenative.mcp.tools.BindingDiff
 import app.gamenative.mcp.tools.CONTROLLER_INPUTS
+import app.gamenative.mcp.tools.PROMPT_ROW_CHARS
 import app.gamenative.mcp.tools.StickChange
 import app.gamenative.mcp.tools.ToolArgumentException
+import app.gamenative.mcp.tools.bindingPromptLines
 import app.gamenative.mcp.tools.comboJson
 import app.gamenative.mcp.tools.controllerInputName
 import app.gamenative.mcp.tools.parseBindingChanges
 import app.gamenative.mcp.tools.parseControllerInput
 import app.gamenative.mcp.tools.parseStickChange
+import app.gamenative.mcp.tools.promptRows
 import com.winlator.inputcontrols.Binding
 import com.winlator.inputcontrols.BindingCombo
 import com.winlator.inputcontrols.ControlsProfile.StickDeadzoneMode
@@ -106,5 +110,68 @@ class ControllerConfigToolsTest {
         listOf("""{"deadzone": 2}""", """{"sensitivity": "1"}""", """{"digitalMode": "both"}""", """{"dead": 0.1}""").forEach { bad ->
             assertThrows(ToolArgumentException::class.java) { parseStickChange(json(bad), "leftStick") }
         }
+    }
+
+    private fun diff(input: String, before: Binding?, after: Binding, default: Binding = Binding.NONE, strength: Float = 1f) = BindingDiff(
+        parseControllerInput(input),
+        before?.let { BindingCombo.of(it) },
+        BindingCombo.of(after).withStickStrength(strength),
+        BindingCombo.of(default),
+    )
+
+    /** [bindings] are for up, left, down and right. */
+    private fun directions(prefix: String, vararg bindings: Binding, strength: Float = 1f) =
+        listOf("up", "left", "down", "right").zip(bindings).map { (direction, binding) ->
+            diff("${prefix}_$direction", Binding.NONE, binding, strength = strength)
+        }
+
+    @Test fun promptOnlyShowsOldBindingsThatWereCustom() {
+        val normal = diff("a", Binding.GAMEPAD_BUTTON_A, Binding.KEY_SPACE, default = Binding.GAMEPAD_BUTTON_A)
+        val custom = diff("b", Binding.KEY_E, Binding.MOUSE_LEFT_BUTTON, default = Binding.GAMEPAD_BUTTON_B)
+        val unbound = diff("c", null, Binding.NONE, default = Binding.GAMEPAD_BUTTON_X)
+        assertEquals(
+            listOf("a: SPACE", "b: MOUSE LEFT BUTTON (was E)", "c: nothing"),
+            bindingPromptLines(listOf(normal, custom, unbound)),
+        )
+    }
+
+    @Test fun promptPutsDirectionsOnOneLine() {
+        val wasd = directions("dpad", Binding.KEY_W, Binding.KEY_A, Binding.KEY_S, Binding.KEY_D)
+        assertEquals(listOf("d-pad: WASD"), bindingPromptLines(wasd))
+        val mixed = directions("left_stick", Binding.KEY_I, Binding.KEY_J, Binding.KEY_K, Binding.KEY_L)
+        assertEquals(listOf("left stick: ↑ I, ← J, ↓ K, → L"), bindingPromptLines(mixed))
+        assertEquals(listOf("d-pad: ↑ W, → D"), bindingPromptLines(listOf(wasd[3], wasd[0])))
+        val walk = directions(
+            "dpad",
+            Binding.GAMEPAD_LEFT_THUMB_UP,
+            Binding.GAMEPAD_LEFT_THUMB_LEFT,
+            Binding.GAMEPAD_LEFT_THUMB_DOWN,
+            Binding.GAMEPAD_LEFT_THUMB_RIGHT,
+            strength = 0.5f,
+        )
+        assertEquals(listOf("d-pad: gamepad left stick (50%)"), bindingPromptLines(walk))
+        val custom = wasd.map { it.copy(before = BindingCombo.of(Binding.KEY_1)) }
+        assertEquals(listOf("d-pad: WASD (was ↑ 1, ← 1, ↓ 1, → 1)"), bindingPromptLines(custom))
+    }
+
+    @Test fun upsideDownPairsOnlyCountForSticks() {
+        // The default profile stores the sticks with up and down swapped; they still work the right way round.
+        val swapped = arrayOf(
+            Binding.GAMEPAD_LEFT_THUMB_DOWN,
+            Binding.GAMEPAD_LEFT_THUMB_LEFT,
+            Binding.GAMEPAD_LEFT_THUMB_UP,
+            Binding.GAMEPAD_LEFT_THUMB_RIGHT,
+        )
+        assertEquals(listOf("right stick: gamepad left stick"), bindingPromptLines(directions("right_stick", *swapped)))
+        assertEquals(
+            listOf("d-pad: ↑ LEFT THUMB DOWN, ← LEFT THUMB LEFT, ↓ LEFT THUMB UP, → LEFT THUMB RIGHT"),
+            bindingPromptLines(directions("dpad", *swapped)),
+        )
+    }
+
+    @Test fun promptRowsCountWrappedLines() {
+        assertEquals(0, promptRows(emptyList()))
+        assertEquals(2, promptRows(listOf("a: SPACE", "b: E")))
+        assertEquals(3, promptRows(listOf("x".repeat(PROMPT_ROW_CHARS), "x".repeat(PROMPT_ROW_CHARS + 1))))
     }
 }
