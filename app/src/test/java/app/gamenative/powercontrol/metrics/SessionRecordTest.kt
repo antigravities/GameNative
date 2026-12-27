@@ -1,8 +1,10 @@
 package app.gamenative.powercontrol.metrics
 
+import app.gamenative.mcp.tools.readHistory
 import app.gamenative.mcp.tools.samplesCsv
 import app.gamenative.powercontrol.metrics.SessionRecord.Ending
 import java.io.File
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -91,6 +93,19 @@ class SessionRecordTest {
         assertTrue(lines[2].startsWith("0.0,58.00,"))
         assertTrue(lines[2].contains(",1958/2400,"))
         assertEquals(1, lines.map { line -> line.count { it == ',' } }.distinct().size)
+    }
+
+    @Test
+    fun historyOfTheRunningGameIsCsvToo() {
+        val file = log(start, sample(2000, 60), sample(2500, 58), sample(3000, 59))
+
+        val history = readHistory(file.path, since = 2001, maxSamples = 1)
+
+        assertEquals("3000", history["lastSampleMs"]!!.jsonPrimitive.content)
+        assertEquals("true", history["truncated"]!!.jsonPrimitive.content)
+        val lines = history["csv"]!!.jsonPrimitive.content.lines()
+        assertEquals(2, lines.size)
+        assertTrue(lines[1].startsWith("0.0,59.00,"))
     }
 
     @Test
