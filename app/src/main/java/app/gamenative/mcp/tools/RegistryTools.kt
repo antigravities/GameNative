@@ -28,7 +28,7 @@ private const val TAG = "McpRegistryTools"
 private const val MAX_REGISTRY_ENTRIES = 500
 private const val MAX_LISTED_VALUE_CHARS = 2000
 private const val PROMPT_REGISTRY_CHARS = 600
-private val REGISTRY_TYPES = listOf("string", "expand_string", "dword", "qword", "binary")
+private const val REGISTRY_TYPES = "string, expand_string, multi_string, dword, qword, binary or hex(N)"
 
 private val registryWriteAnnotations = ToolAnnotations(readOnlyHint = false, destructiveHint = true, idempotentHint = true)
 
@@ -61,19 +61,18 @@ internal fun registryData(type: String, value: String): String {
         }
         return (if (parsed.signum() < 0) parsed.add(limit) else parsed).toString(16)
     }
-    return when (type) {
-        "string", "expand_string" ->
-            if ('\u0000' in value) throw ToolArgumentException("value can't contain a NUL character") else value
-        "dword" -> number(32)
-        "qword" -> number(64)
-        "binary" -> {
+    return when {
+        type == "string" || type == "expand_string" || type == "multi_string" -> value
+        type == "dword" -> number(32)
+        type == "qword" -> number(64)
+        type == "binary" || WineRegistryText.HEX_TYPE.matches(type) -> {
             val hex = value.filterNot { it == ',' || it.isWhitespace() }
             if (hex.length % 2 != 0 || hex.any { Character.digit(it, 16) < 0 }) {
-                throw ToolArgumentException("a binary value must be hex bytes, e.g. \"01 ff 00\"")
+                throw ToolArgumentException("a $type value must be hex bytes, e.g. \"01 ff 00\"")
             }
             hex
         }
-        else -> throw ToolArgumentException("type must be one of ${REGISTRY_TYPES.joinToString()}")
+        else -> throw ToolArgumentException("Can't write a value of type $type; type must be $REGISTRY_TYPES")
     }
 }
 
@@ -116,8 +115,12 @@ private fun valueJson(name: String, raw: String, maxChars: Int): JsonObject {
 
 private fun promptValue(raw: String): String {
     val decoded = WineRegistryText.decodeValue(raw)
-    val data = if (decoded.data.length > PROMPT_REGISTRY_CHARS) decoded.data.take(PROMPT_REGISTRY_CHARS) + "…" else decoded.data
-    return "$data (${decoded.type})"
+    // Some games pad text with NULs, which wouldn't show up in the prompt.
+    val visible = decoded.data.trimEnd('\u0000')
+    val padding = decoded.data.length - visible.length
+    val text = visible.replace("\u0000", "\\0")
+    val data = if (text.length > PROMPT_REGISTRY_CHARS) text.take(PROMPT_REGISTRY_CHARS) + "…" else text
+    return "$data (${decoded.type}${if (padding > 0) ", + $padding NUL" else ""})"
 }
 
 /** Tools to read a container's Wine registry and change or delete values in it (both need approval). */
@@ -131,7 +134,7 @@ fun Server.registerRegistryTools(context: Context) {
             "values with their types. Start from HKCU\\Software or HKLM\\Software to find where a game " +
             "keeps its settings; 32-bit games' HKLM\\Software keys are under HKLM\\Software\\Wow6432Node. " +
             "Pass name to read a single value in full. dword values are numbers, qword values are decimal " +
-            "strings and binary values are hex. While a game runs, Wine keeps changes in memory and only " +
+            "strings and binary and hex(N) values are hex bytes. While a game runs, Wine keeps changes in memory and only " +
             "saves them now and then (gameRunning: true), so read again after it exits. Lists at most " +
             "$MAX_REGISTRY_ENTRIES subkeys and values.",
         inputSchema = ToolSchema(
@@ -193,13 +196,18 @@ fun Server.registerRegistryTools(context: Context) {
                 putJsonObject("value") {
                     put(
                         "description",
-                        "New value: text for string and expand_string, a number (or a string with decimal or 0x hex) " +
-                            "for dword and qword, hex bytes such as \"01 ff 00\" for binary.",
+                        "New value: text for string, expand_string and multi_string (NUL between its strings), a number " +
+                            "(or a string with decimal or 0x hex) for dword and qword, hex bytes such as " +
+                            "\"01 ff 00\" for binary and hex(N).",
                     )
                 }
-                prop("type", "string", "Default: the value's current type. Required for a new value.") {
-                    put("enum", JsonArray(REGISTRY_TYPES.map { JsonPrimitive(it) }))
-                }
+                prop(
+                    "type",
+                    "string",
+                    "$REGISTRY_TYPES. Default: the value's current type; required for a new value. hex(N) writes the raw " +
+                        "bytes of registry type N, so hex(1) can write text with NULs in it as UTF-16LE, including the " +
+                        "final 00 00.",
+                )
             },
             required = listOf("containerId", "key", "name", "value"),
         ),
@@ -222,9 +230,6 @@ fun Server.registerRegistryTools(context: Context) {
             val type = request.stringArg("type")
                 ?: current?.let { WineRegistryText.decodeValue(it).type }
                 ?: throw ToolArgumentException("'$name' doesn't exist in '$key' yet, so type is required")
-            if (type !in REGISTRY_TYPES) {
-                throw ToolArgumentException("Can't write a value of type $type; type must be one of ${REGISTRY_TYPES.joinToString()}")
-            }
             val raw = WineRegistryText.encodeValue(type, registryData(type, requested.content))
             if (current != null && WineRegistryText.canonical(current) == WineRegistryText.canonical(raw)) {
                 return@runTool buildJsonObject {
@@ -287,7 +292,7 @@ fun Server.registerRegistryTools(context: Context) {
             "default for that setting. Keys can't be deleted. The user is shown the value on the device and " +
             "must tap Allow within 60 s every time, or nothing is deleted. Refused while a game is running, " +
             "because Wine would write the value back. The result has the deleted value, so it can be put " +
-            "back with set_registry_value if that supports its type.",
+            "back with set_registry_value.",
         inputSchema = ToolSchema(
             properties = buildJsonObject {
                 prop("containerId", "string", "Container id, e.g. STEAM_123 (see list_installed_games).")

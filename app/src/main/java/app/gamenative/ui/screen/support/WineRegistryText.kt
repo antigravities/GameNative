@@ -24,6 +24,9 @@ object WineRegistryText {
     private const val ESCAPES = ".......abtnvfr.............e...."
     private const val FILETIME_UNIX_EPOCH = 116444736000000000L
 
+    /** How Wine writes the bytes of a value whose type or contents have no form of their own, e.g. hex(0) for REG_NONE. */
+    val HEX_TYPE = Regex("""hex\([0-9a-f]{1,8}\)""")
+
     fun escape(value: String, specials: String): String {
         val out = StringBuilder(value.length + 8)
         for (i in value.indices) {
@@ -117,12 +120,16 @@ object WineRegistryText {
         "binary_dword" -> "hex(4):" + data.lowercase(Locale.ROOT).chunked(2).joinToString(",")
         "string" -> "\"" + escape(data, "\"") + "\""
         "expand_string" -> "str(2):\"" + escape(data, "\"") + "\""
-        else -> throw IllegalArgumentException("unsupported registry type $type")
+        "multi_string" -> "str(7):\"" + escape(data, "\"") + "\""
+        else -> {
+            if (!HEX_TYPE.matches(type)) throw IllegalArgumentException("unsupported registry type $type")
+            "$type:" + data.lowercase(Locale.ROOT).chunked(2).joinToString(",")
+        }
     }
 
     private fun joinLines(raw: String): String = raw.replace(Regex("\\\\\\r?\\n[ \\t]*"), "").trim()
 
-    /** The type and data of a value as [read] and [list] return it. Types are the names [encodeValue] takes where it has one. */
+    /** The type and data of a value as [read] and [list] return it. [encodeValue] turns every type but "unknown" back into the same value. */
     fun decodeValue(raw: String): Decoded {
         val joined = joinLines(raw)
         val quote = joined.indexOf('"')
