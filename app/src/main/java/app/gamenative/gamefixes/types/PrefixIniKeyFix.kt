@@ -38,13 +38,14 @@ internal fun setIniKeyInSection(content: String, section: String, key: String, v
 
 /**
  * Sets keys of one section in an ini file at a path relative to the container's
- * `drive_c/`, on every launch. The file is created when it is missing, and all
- * other lines stay as the game wrote them.
+ * `drive_c/`, on every launch. The file is created when it is missing, unless
+ * [createIfMissing] is off, and all other lines stay as the game wrote them.
  */
 class PrefixIniKeyFix(
     private val driveCRelativePath: String,
     private val section: String,
     private val values: Map<String, String>,
+    private val createIfMissing: Boolean = true,
 ) : GameFix {
     override fun apply(
         context: Context,
@@ -56,6 +57,9 @@ class PrefixIniKeyFix(
         val target = File(container.rootDir, ".wine/drive_c/$driveCRelativePath")
         return runCatching {
             val current = ContainerFiles.resolve(container, "drive_c/$driveCRelativePath")
+            if (current?.isFile != true && !createIfMissing) {
+                return false
+            }
             val bytes = if (current?.isFile == true) current.readBytes() else ByteArray(0)
             val utf16 = bytes.size >= 2 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xFE.toByte()
             val charset: Charset = if (utf16) StandardCharsets.UTF_16LE else StandardCharsets.UTF_8
