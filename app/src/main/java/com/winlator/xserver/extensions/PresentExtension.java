@@ -29,6 +29,9 @@ import com.winlator.xserver.events.PresentCompleteNotify;
 import com.winlator.xserver.events.PresentIdleNotify;
 
 import java.io.IOException;
+import java.util.concurrent.DelayQueue;
+import java.util.concurrent.Delayed;
+import java.util.concurrent.TimeUnit;
 
 public class PresentExtension implements Extension {
     public static final byte MAJOR_OPCODE = -103;
@@ -57,12 +60,22 @@ public class PresentExtension implements Extension {
         this.eagerIdleRelease = eager;
     }
 
-    private static class PendingIdle {
+    private static class PendingIdle implements Delayed {
         Window window; Pixmap pixmap; int serial; int idleFence;
         long targetNs;
         int  vsyncSkips;    // vsyncs left to skip before firing (for fps < refresh)
         PendingIdle(Window w, Pixmap p, int s, int f, long t, int sk) {
             window = w; pixmap = p; serial = s; idleFence = f; targetNs = t; vsyncSkips = sk;
+        }
+
+        @Override
+        public long getDelay(TimeUnit unit) {
+            return unit.convert(targetNs - System.nanoTime(), TimeUnit.NANOSECONDS);
+        }
+
+        @Override
+        public int compareTo(Delayed other) {
+            return Long.compare(targetNs, ((PendingIdle)other).targetNs);
         }
     }
 
@@ -74,21 +87,15 @@ public class PresentExtension implements Extension {
     private final Object choreographerLock = new Object();
 
     private Thread cpuPacerThread = null;
-    private final java.util.concurrent.PriorityBlockingQueue<PendingIdle> cpuQueue =
-            new java.util.concurrent.PriorityBlockingQueue<>(11,
-                    java.util.Comparator.comparingLong(p -> p.targetNs));
+    private final Object cpuPacerLock = new Object();
+    private final DelayQueue<PendingIdle> cpuQueue = new DelayQueue<>();
 
+    // The pacer thread ends after this long without presents, so it doesn't outlive the game.
+    private static final long CPU_PACER_IDLE_MS = 2000;
     private static final long FIRE_EARLY_NS = 700_000L; // 0.7 ms
 
     public void setFrameRateLimit(int limit) {
         this.frameRateLimit = Math.max(0, limit);
-    }
-
-    public void close() {
-        if (cpuPacerThread != null) {
-            cpuPacerThread.interrupt();
-            cpuPacerThread = null;
-        }
     }
 
     private android.view.Choreographer tryGetChoreographer(VulkanRenderer renderer) {
@@ -103,39 +110,41 @@ public class PresentExtension implements Extension {
             } catch (Exception ignored) {
                 android.util.Log.w("PresentExtension", "Choreographer unavailable, using CPU pacer");
             }
-            if (choreographer == null) {
-                startCpuPacer();
-            }
             return choreographer;
         }
     }
 
-    private void startCpuPacer() {
-        if (cpuPacerThread != null) return;
-        cpuPacerThread = new Thread(() -> {
-            while (!Thread.interrupted()) {
-                PendingIdle p = cpuQueue.peek();
-                if (p == null) {
-                    java.util.concurrent.locks.LockSupport.parkNanos(500_000L);
-                    continue;
-                }
-                long now = System.nanoTime();
-                if (now >= p.targetNs) {
-                    if (cpuQueue.remove(p)) {
-                        sendIdleNotify(p.window, p.pixmap, p.serial, p.idleFence);
-                    }
-                } else {
-                    long diff = p.targetNs - now;
-                    if (diff > 2_000_000L)
-                        java.util.concurrent.locks.LockSupport.parkNanos(1_000_000L);
-                    else
-                        Thread.yield();
+    /** Call after adding to cpuQueue: the pacer checks the queue once more under the lock before it ends. */
+    private void ensureCpuPacer() {
+        synchronized (cpuPacerLock) {
+            if (cpuPacerThread != null) return;
+            cpuPacerThread = new Thread(this::runCpuPacer, "PresentPacer-CPU");
+            cpuPacerThread.setDaemon(true);
+            cpuPacerThread.setPriority(Thread.MAX_PRIORITY);
+            cpuPacerThread.start();
+        }
+    }
+
+    private void runCpuPacer() {
+        while (true) {
+            PendingIdle p = null;
+            try {
+                // Sleeps until the next one is due.
+                p = cpuQueue.poll(CPU_PACER_IDLE_MS, TimeUnit.MILLISECONDS);
+            }
+            catch (InterruptedException ignored) {}
+
+            if (p != null) {
+                sendIdleNotify(p.window, p.pixmap, p.serial, p.idleFence);
+                continue;
+            }
+            synchronized (cpuPacerLock) {
+                if (cpuQueue.isEmpty()) {
+                    cpuPacerThread = null;
+                    return;
                 }
             }
-        }, "PresentPacer-CPU");
-        cpuPacerThread.setDaemon(true);
-        cpuPacerThread.setPriority(Thread.MAX_PRIORITY);
-        cpuPacerThread.start();
+        }
     }
 
     private volatile boolean choreographerPosted = false;
@@ -211,6 +220,7 @@ public class PresentExtension implements Extension {
                 }
             }
             cpuQueue.offer(new PendingIdle(window, pixmap, serial, idleFence, fireTime, 0));
+            ensureCpuPacer();
         }
     }
 
