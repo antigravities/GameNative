@@ -138,6 +138,7 @@ import app.gamenative.ui.screen.minimal.MinUiSteamConnection
 import app.gamenative.ui.screen.minimal.MinUiLoadingDialog
 import app.gamenative.ui.screen.minimal.MinUiMessageDialog
 import app.gamenative.ui.screen.minimal.MinimalHome
+import app.gamenative.ui.screen.minimal.MinimalSettingsScreen
 import app.gamenative.ui.screen.PluviaScreen
 import app.gamenative.ui.screen.library.components.MembershipSheet
 import app.gamenative.ui.screen.login.UserLoginScreen
@@ -2657,6 +2658,11 @@ fun PluviaMain(
 
                 /** Settings **/
                 composable(route = PluviaScreen.Settings.route) {
+                    if (BuildConfig.MINIMAL_UI) {
+                        MinimalSettingsScreen(onBack = { navController.navigateUp() })
+                        return@composable
+                    }
+
                     SettingsScreen(
                         appTheme = state.appTheme,
                         paletteStyle = state.paletteStyle,

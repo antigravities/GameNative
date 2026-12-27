@@ -379,7 +379,7 @@ fun SettingsGroupDebug() {
 // readTail allocates ByteArray of this size, so must fit in Int
 private const val MAX_LOG_DISPLAY_BYTES = 256 * 1024L // 256 KB
 
-private fun readTail(file: File?): String {
+internal fun readTail(file: File?): String {
     check(MAX_LOG_DISPLAY_BYTES <= Int.MAX_VALUE) { "MAX_LOG_DISPLAY_BYTES exceeds Int.MAX_VALUE" }
     if (file == null || !file.exists()) return "File not found: ${file?.name ?: "null"}"
     return try {

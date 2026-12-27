@@ -177,10 +177,17 @@ fun MinUiPrompt(
 /** A menu row: a section heading, or the item at [item] in the menu's list. */
 private data class MinUiMenuRow(val heading: String?, val item: Int)
 
+/** The row [item] sits on once the headings (keyed by the item they precede) are counted in. */
+internal fun minUiMenuRowOf(item: Int, itemCount: Int, headingItems: Set<Int>): Int {
+    val index = item.coerceIn(0, maxOf(0, itemCount - 1))
+    return index + headingItems.count { it in 0..index }
+}
+
 /**
  * A short MinUI menu: up/down + A (or tap) picks an item, B (or back) closes. [detail] is dim
  * text after an item's label (by index), e.g. a count. [headings] puts a dim section heading
- * before the item at each index; the cursor skips headings.
+ * before the item at each index; the cursor skips headings. [initialSelected] is the item the
+ * cursor starts on, e.g. a picker's current value.
  */
 @Composable
 fun MinUiMenu(
@@ -189,6 +196,7 @@ fun MinUiMenu(
     onDismiss: () -> Unit,
     detail: (Int) -> String? = { null },
     headings: Map<Int, String> = emptyMap(),
+    initialSelected: Int = 0,
 ) {
     val m = rememberMinUiMetrics()
     val rows = remember(items.size, headings) {
@@ -202,7 +210,10 @@ fun MinUiMenu(
     val skip: (Int) -> Boolean = { rows.getOrNull(it)?.heading != null }
     var pageSize by remember { mutableStateOf(6) }
     var state by remember(rows) {
-        mutableStateOf(MinUiListState(size = rows.size, pageSize = pageSize).let { it.nearestSelectable(skip = skip) ?: it })
+        val first = minUiMenuRowOf(initialSelected, items.size, headings.keys)
+        mutableStateOf(
+            MinUiListState(selected = first, size = rows.size, pageSize = pageSize).let { it.nearestSelectable(skip = skip) ?: it },
+        )
     }
     LaunchedEffect(pageSize) { state = state.resized(rows.size, pageSize).let { it.nearestSelectable(skip = skip) ?: it } }
     val pick: (Int) -> Unit = { row -> rows.getOrNull(row)?.takeIf { it.heading == null }?.let { items[it.item].second() } }

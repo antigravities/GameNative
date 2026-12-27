@@ -48,7 +48,6 @@ import app.gamenative.ui.theme.settingsTileColorsAlt
 import com.alorma.compose.settings.ui.SettingsGroup
 import app.gamenative.ui.component.settings.SettingsSwitch
 import com.materialkolor.PaletteStyle
-import kotlinx.serialization.json.Json
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
@@ -86,8 +85,6 @@ import app.gamenative.utils.LocaleHelper
 import app.gamenative.service.epic.EpicAuthManager
 import android.content.Context
 import android.content.Intent
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import kotlinx.coroutines.CoroutineScope
 import timber.log.Timber
 import app.gamenative.PluviaApp
@@ -176,16 +173,7 @@ fun SettingsGroupInterface(
     }
 
     // Load Steam regions from assets
-    val steamRegionsMap: Map<Int, String> = remember {
-        val jsonString = context.assets.open("steam_regions.json").bufferedReader().use { it.readText() }
-        Json.decodeFromString<Map<String, String>>(jsonString).mapKeys { it.key.toInt() }
-    }
-    val steamRegionsList = remember {
-        // Always put 'Automatic' (id 0) first, then sort the rest alphabetically
-        val entries = steamRegionsMap.toList()
-        val (autoEntries, otherEntries) = entries.partition { it.first == 0 }
-        autoEntries + otherEntries.sortedBy { it.second }
-    }
+    val steamRegionsList = remember { SteamRegions.load(context) }
     var openRegionDialog by rememberSaveable { mutableStateOf(false) }
     var selectedRegionIndex by rememberSaveable { mutableStateOf(
         steamRegionsList.indexOfFirst { it.first == PrefManager.cellId }.takeIf { it >= 0 } ?: 0
@@ -342,68 +330,13 @@ fun SettingsGroupInterface(
             },
         )
 
-        // Steam Controller (2026 "Triton") support is opt-in: when on, every game launch connects to the controller
-        // over BLE, which needs the runtime Bluetooth permissions (manifest entries alone don't grant them on API
-        // 31+). Turning the switch on requests them and only sticks if they're granted — so the launch path can
-        // never reach a Bluetooth call ungranted, and users without the hardware run exactly as before.
-        // Shown as on only if the permissions are ALSO still granted: the user can revoke "Nearby devices" in
-        // Android settings at any time, and the launch path refuses to start the transport without them — a switch
-        // that still reads "on" would be claiming a feature that silently can't run.
-        var steamControllerEnabled by rememberSaveable {
-            mutableStateOf(
-                PrefManager.steamControllerEnabled &&
-                    app.gamenative.steamcontroller.TritonBle.hasPermissions(context),
-            )
-        }
-        val setSteamControllerEnabled: (Boolean) -> Unit = { enabled ->
-            steamControllerEnabled = enabled
-            PrefManager.steamControllerEnabled = enabled
-        }
-        val bluetoothPermissionLauncher = rememberLauncherForActivityResult(
-            contract = ActivityResultContracts.RequestMultiplePermissions(),
-        ) { result ->
-            // NOT result.values.all { it }: a cancelled request (dialog dismissed, activity interrupted)
-            // comes back as an EMPTY map, and all{} on an empty collection is true — which would switch the
-            // feature on with nothing granted, the same "switch claims a feature that can't run" state the
-            // conjunction above exists to prevent. Ask the system what is actually held.
-            val granted = app.gamenative.steamcontroller.TritonBle.hasPermissions(context)
-            setSteamControllerEnabled(granted)
-            if (!granted) {
-                // Android stops showing the dialog once a permission is permanently denied — requestPermissions
-                // then returns "denied" instantly and tapping the switch again looks like it does nothing. In that
-                // state the only route left is the app's own settings page, so say so and go there.
-                val activity = generateSequence(context) { (it as? android.content.ContextWrapper)?.baseContext }
-                    .filterIsInstance<android.app.Activity>()
-                    .firstOrNull()
-                val canAskAgain = activity != null && app.gamenative.steamcontroller.TritonBle.REQUIRED_PERMISSIONS.any {
-                    androidx.core.app.ActivityCompat.shouldShowRequestPermissionRationale(activity, it)
-                }
-                if (canAskAgain) {
-                    SnackbarManager.show(context.getString(R.string.settings_interface_steam_controller_denied))
-                } else {
-                    SnackbarManager.show(context.getString(R.string.settings_interface_steam_controller_denied_forever))
-                    runCatching {
-                        context.startActivity(
-                            Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                                data = android.net.Uri.parse("package:${context.packageName}")
-                            },
-                        )
-                    }.onFailure { Timber.w(it, "Could not open app settings for the Bluetooth permission") }
-                }
-            }
-        }
+        val (steamControllerEnabled, onSteamControllerChange) = rememberSteamControllerToggle()
         SettingsSwitch(
             colors = settingsTileColorsAlt(),
             title = { Text(text = stringResource(R.string.settings_interface_steam_controller_title)) },
             subtitle = { Text(text = stringResource(R.string.settings_interface_steam_controller_subtitle)) },
             state = steamControllerEnabled,
-            onCheckedChange = { enabled ->
-                if (!enabled || app.gamenative.steamcontroller.TritonBle.hasPermissions(context)) {
-                    setSteamControllerEnabled(enabled)
-                } else {
-                    bluetoothPermissionLauncher.launch(app.gamenative.steamcontroller.TritonBle.REQUIRED_PERMISSIONS)
-                }
-            },
+            onCheckedChange = onSteamControllerChange,
         )
 
         var warnBeforeExit by rememberSaveable { mutableStateOf(PrefManager.warnBeforeExit) }

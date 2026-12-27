@@ -30,6 +30,9 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 
 /**
@@ -47,6 +50,10 @@ fun MinUiTextEntry(
     initial: String = "",
     maxLength: Int = 500,
     doneLabel: String = "CONTINUE",
+    keyboardType: KeyboardType = KeyboardType.Unspecified,
+    capitalization: KeyboardCapitalization = KeyboardCapitalization.Sentences,
+    /** Masks the text, for keys and passwords. */
+    secret: Boolean = false,
 ) {
     val m = rememberMinUiMetrics()
     var text by remember { mutableStateOf(initial) }
@@ -89,9 +96,11 @@ fun MinUiTextEntry(
                         textStyle = TextStyle(color = MinUiColors.Text, fontFamily = MinUiFont, fontSize = m.text),
                         cursorBrush = SolidColor(MinUiColors.Text),
                         keyboardOptions = KeyboardOptions(
-                            capitalization = KeyboardCapitalization.Sentences,
+                            capitalization = capitalization,
+                            keyboardType = keyboardType,
                             imeAction = ImeAction.Done,
                         ),
+                        visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
                         keyboardActions = KeyboardActions(onDone = { done() }),
                         maxLines = 6,
                         modifier = Modifier
