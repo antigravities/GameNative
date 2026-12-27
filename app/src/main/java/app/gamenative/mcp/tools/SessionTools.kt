@@ -33,6 +33,7 @@ private val SAMPLE_COLUMNS = listOf(
     "cpuPct" to "cpuUsagePercent",
     "busiestCorePct" to "coreMaxPercent",
     "cpuMhz" to "cpuClustersMhz",
+    "cpuCapMhz" to "cpuClustersCapMhz",
     "gpuPct" to "gpuUsagePercent",
     "gpuMhz" to "gpuClockMhz",
     "cpuC" to "cpuTempC",
@@ -43,6 +44,7 @@ private val SAMPLE_COLUMNS = listOf(
     "battC" to "batteryTempC",
     "battMv" to "batteryMv",
     "battMa" to "batteryMa",
+    "bottleneck" to "bottleneck",
 )
 
 private fun csvCell(value: JsonElement?): String = when (value) {
@@ -131,7 +133,8 @@ fun Server.registerSessionTools(context: Context) {
         title = "Read the end of a recorded session",
         description = "Reads the last seconds of metrics of a session from list_game_sessions, as CSV with 2 samples " +
             "per second: fps, frame times, CPU and GPU load, clocks and temperatures, free memory and swap, and " +
-            "battery level, temperature, voltage and current. cpuMhz has one number per CPU cluster, slowest first. " +
+            "battery level, temperature, voltage and current. cpuMhz and cpuCapMhz (highest allowed) have one number per " +
+            "CPU cluster, slowest first. bottleneck is get_performance's verdict. " +
             "Samples are synced to disk every second, so after a sudden shutdown only about the last second is missing.",
         inputSchema = ToolSchema(
             properties = buildJsonObject {

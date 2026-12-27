@@ -143,8 +143,8 @@ private fun JsonObjectBuilder.putPowerControl() {
     }
 }
 
-/** Reads the session JSONL from [since], keeping the last [maxSamples] lines, plus a summary. */
-private fun readHistory(path: String, since: Long, maxSamples: Int): JsonObject {
+/** Reads the session JSONL from [since], keeping the last [maxSamples] samples as CSV, plus a summary. */
+internal fun readHistory(path: String, since: Long, maxSamples: Int): JsonObject {
     val kept = ArrayDeque<JsonObject>(maxSamples)
     var matched = 0
     var fpsSum = 0.0
@@ -179,7 +179,8 @@ private fun readHistory(path: String, since: Long, maxSamples: Int): JsonObject 
             }
         }
         put("truncated", matched > kept.size)
-        put("samples", JsonArray(kept.toList()))
+        kept.lastOrNull()?.get("timestampMs")?.let { put("lastSampleMs", it) }
+        put("csv", samplesCsv(kept))
     }
 }
 
@@ -199,8 +200,9 @@ fun Server.registerPerfTools(context: Context) {
             "where the device doesn't let apps read it. context.powerControl is what the in-game Power Control " +
             "menu asks for: compare its governor and clocks with cpuClusters to see whether it took effect. " +
             "Pass since (epoch ms, 0 = whole session) " +
-            "to also get the session's samples from then on (2 per second; cpuClustersMhz and " +
-            "cpuClustersCapMhz are in cpuClusters order) and a summary. On the " +
+            "to also get history: a summary and the session's samples from then on, as CSV with 2 per second " +
+            "in the same columns as read_game_session (cpuMhz and cpuCapMhz are in cpuClusters order). To read on " +
+            "from there later, pass its lastSampleMs + 1 as since. On the " +
             "minimal build the collector starts on the first call if it wasn't running; call again " +
             "after a few seconds.",
         inputSchema = ToolSchema(
