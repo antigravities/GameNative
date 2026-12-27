@@ -513,7 +513,7 @@ object ContainerUtils {
      * reappeared meanwhile. Else the prefix's. Null when there's no prefix to write into; a kept
      * hive is never created, since restore would copy that partial hive over the full default one.
      */
-    private fun userRegistryHive(container: Container): File? {
+    internal fun userRegistryHive(container: Container): File? {
         val kept = File(container.rootDir, MinimalArchive.KEPT_HIVE)
         if (kept.isFile) return kept
         val live = File(container.rootDir, ".wine/user.reg")

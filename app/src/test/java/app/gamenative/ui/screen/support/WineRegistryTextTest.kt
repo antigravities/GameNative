@@ -111,4 +111,29 @@ class WineRegistryTextTest {
         assertEquals("sz:\u20b9", WineRegistryText.canonical("\"\\x20b9\""))
         assertEquals("sz:C:\\a \"b\"", WineRegistryText.canonical("\"C:\\\\a \\\"b\\\"\""))
     }
+
+    @Test
+    fun listsSubkeysAndValuesIgnoringCase() {
+        assertEquals(listOf("Control Panel"), WineRegistryText.list(userReg, "")!!.subkeys)
+        assertEquals(listOf("Desktop", "International"), WineRegistryText.list(userReg, "control panel")!!.subkeys)
+
+        val desktop = WineRegistryText.list(userReg, "Control Panel\\desktop")!!
+        assertEquals(listOf("WindowMetrics"), desktop.subkeys)
+        assertEquals(listOf("UserPreferencesMask", "WheelScrollLines"), desktop.values.map { it.name })
+        assertEquals("\"3\"", desktop.values[1].raw)
+
+        assertNull(WineRegistryText.list(userReg, "Control Panel\\Desk"))
+    }
+
+    @Test
+    fun decodesWhatEncodeValueWrites() {
+        fun roundTrip(type: String, data: String) = WineRegistryText.decodeValue(WineRegistryText.encodeValue(type, data))
+
+        assertEquals(WineRegistryText.Decoded("string", "C:\\a \"b\" \u20b9"), roundTrip("string", "C:\\a \"b\" \u20b9"))
+        assertEquals(WineRegistryText.Decoded("expand_string", "%WINDIR%\\x"), roundTrip("expand_string", "%WINDIR%\\x"))
+        assertEquals(WineRegistryText.Decoded("dword", "4294967295"), roundTrip("dword", "ffffffff"))
+        assertEquals(WineRegistryText.Decoded("qword", "8589934591"), roundTrip("qword", "1ffffffff"))
+        assertEquals(WineRegistryText.Decoded("binary", "0aff10"), roundTrip("binary", "0aFF10"))
+        assertEquals(WineRegistryText.Decoded("hex(4)", "0102"), WineRegistryText.decodeValue("hex(4):01,\\\n  02"))
+    }
 }

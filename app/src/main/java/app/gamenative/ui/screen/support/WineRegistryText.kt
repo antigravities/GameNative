@@ -8,6 +8,13 @@ object WineRegistryText {
 
     data class Prior(val name: String, val lines: List<String>?)
 
+    data class Value(val name: String, val raw: String)
+
+    data class Listing(val subkeys: List<String>, val values: List<Value>)
+
+    /** [data] is decimal for a dword or qword, hex digits for binary and other hex types, text otherwise. */
+    data class Decoded(val type: String, val data: String)
+
     data class Merged(val text: String, val sectionExisted: Boolean, val priors: List<Prior>)
 
     private class Entry(val name: String, val start: Int, val end: Int, val dataAt: Int)
@@ -109,11 +116,43 @@ object WineRegistryText {
         "binary" -> "hex:" + data.lowercase(Locale.ROOT).chunked(2).joinToString(",")
         "binary_dword" -> "hex(4):" + data.lowercase(Locale.ROOT).chunked(2).joinToString(",")
         "string" -> "\"" + escape(data, "\"") + "\""
+        "expand_string" -> "str(2):\"" + escape(data, "\"") + "\""
         else -> throw IllegalArgumentException("unsupported registry type $type")
     }
 
+    private fun joinLines(raw: String): String = raw.replace(Regex("\\\\\\r?\\n[ \\t]*"), "").trim()
+
+    /** The type and data of a value as [read] and [list] return it. Types are the names [encodeValue] takes where it has one. */
+    fun decodeValue(raw: String): Decoded {
+        val joined = joinLines(raw)
+        val quote = joined.indexOf('"')
+        val prefix = (if (quote >= 0) joined.substring(0, quote) else joined.substringBefore(':') + ":").lowercase(Locale.ROOT)
+        if (quote >= 0) {
+            val text = parseString(joined, quote + 1, '"')?.text ?: joined.substring(quote + 1)
+            return when (prefix) {
+                "" -> Decoded("string", text)
+                "str(2):" -> Decoded("expand_string", text)
+                "str(7):" -> Decoded("multi_string", text)
+                else -> Decoded(prefix.removeSuffix(":"), text)
+            }
+        }
+        val rest = joined.substringAfter(':', "").trim()
+        if (prefix == "dword:") {
+            rest.toLongOrNull(16)?.let { return Decoded("dword", it.toString()) }
+        }
+        val hex = rest.filterNot { it == ',' || it.isWhitespace() }.lowercase(Locale.ROOT)
+        if (prefix == "hex(b):" && hex.length == 16) {
+            hex.chunked(2).reversed().joinToString("").toBigIntegerOrNull(16)?.let { return Decoded("qword", it.toString()) }
+        }
+        return when {
+            prefix == "hex:" -> Decoded("binary", hex)
+            prefix.startsWith("hex(") -> Decoded(prefix.removeSuffix(":"), hex)
+            else -> Decoded("unknown", joined)
+        }
+    }
+
     fun canonical(raw: String): String {
-        val joined = raw.replace(Regex("\\\\\\r?\\n[ \\t]*"), "").trim()
+        val joined = joinLines(raw)
         return when {
             joined.startsWith("\"") -> "sz:" + (parseString(joined, 1, '"')?.text ?: joined)
             joined.startsWith("dword:", ignoreCase = true) -> "dword:" + (joined.substring(6).trim().toLongOrNull(16) ?: joined)
@@ -177,6 +216,23 @@ object WineRegistryText {
                 lines.subList(e.start, e.end).joinToString("\n").substring(e.dataAt)
             }
         }
+    }
+
+    /** The subkeys and values directly under [key] ("" for the whole hive), or null if there's no such key. */
+    fun list(text: String, key: String): Listing? {
+        val lines = text.split('\n')
+        val prefix = if (key.isEmpty()) "" else key + "\\"
+        val subkeys = sections(lines)
+            .filter { (path, _) -> path.length > prefix.length && path.startsWith(prefix, ignoreCase = true) }
+            .map { (path, _) -> path.substring(prefix.length).substringBefore('\\') }
+            .distinctBy { it.lowercase(Locale.ROOT) }
+            .sortedBy { it.lowercase(Locale.ROOT) }
+        val section = if (key.isEmpty()) null else findSection(lines, key)
+        if (key.isNotEmpty() && section == null && subkeys.isEmpty()) return null
+        val values = section?.let { entries(lines, it) }.orEmpty().map { e ->
+            Value(e.name, lines.subList(e.start, e.end).joinToString("\n").substring(e.dataAt))
+        }
+        return Listing(subkeys, values)
     }
 
     private fun sectionHeader(key: String, nowMillis: Long): List<String> {
