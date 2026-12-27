@@ -5,6 +5,7 @@ import app.gamenative.PluviaApp
 import app.gamenative.PrefManager
 import app.gamenative.R
 import app.gamenative.mcp.McpApprovals
+import app.gamenative.mcp.McpLaunchSession
 import app.gamenative.utils.ContainerUtils
 import app.gamenative.utils.LocaleHelper
 import com.winlator.container.ContainerManager
@@ -108,7 +109,7 @@ private fun JsonObject.withValueAt(path: List<String>, value: JsonElement): Json
     return JsonObject(this + (head to child.withValueAt(path.drop(1), value)))
 }
 
-/** Tool that changes one container setting after the user confirms it on the device. */
+/** Tools that change container settings after the user confirms it on the device. */
 fun Server.registerConfigTools(context: Context) {
     val appContext = context.applicationContext
 
@@ -177,14 +178,21 @@ fun Server.registerConfigTools(context: Context) {
 
             val localized = LocaleHelper.applyLanguage(appContext, PrefManager.appLanguage)
             val gameName = ContainerUtils.resolveGameName(containerId)
+            val notSet = localized.getString(R.string.mcp_config_value_not_set)
+            // Of a long list such as dxwrapperConfig, only what's different: twice the whole list doesn't fit.
+            val parts = if (current is JsonPrimitive && newValue is JsonPrimitive) {
+                changedParts(key, current.content, newValue.content)
+            } else {
+                null
+            }
             val approved = McpApprovals.confirm(
                 appContext,
                 title = localized.getString(R.string.mcp_config_change_title, key),
                 text = localized.getString(
                     R.string.mcp_config_change_text,
                     "$gameName ($containerId)",
-                    current?.display() ?: localized.getString(R.string.mcp_config_value_not_set),
-                    newValue.display(),
+                    parts?.joinToString { "${it.name}=${it.before ?: notSet}" } ?: current?.display() ?: notSet,
+                    parts?.joinToString { "${it.name}=${it.after ?: notSet}" } ?: newValue.display(),
                 ),
                 what = "set $containerId.$key",
                 canAllowAll = true,
@@ -214,6 +222,99 @@ fun Server.registerConfigTools(context: Context) {
                 put("requested", newValue)
                 put("after", saved)
                 put("normalized", saved != newValue)
+            }
+        }
+    }
+
+    addTool(
+        name = "save_launch_config",
+        title = "Save launch config",
+        description = "Saves the one-off settings of the last launch_game launch to the game's container, so it always " +
+            "starts with them: its config, env vars (added to the container's) and execArgs, all behind one prompt. " +
+            "wineDebug is never saved. Name anything that was only for testing in leaveOut, e.g. DXVK_HUD. " +
+            "The user is shown the new values on the device and must tap Allow within 60 s, or nothing is saved. " +
+            "The list has to fit in the prompt (about $MAX_PROMPT_ROWS rows of $PROMPT_ROW_CHARS characters); a longer one is refused, " +
+            "so save it in several calls with different leaveOut. Stop the game first. Only the last launch " +
+            "is remembered, and only until GameNative closes.",
+        inputSchema = ToolSchema(
+            properties = buildJsonObject {
+                prop("appId", "string", "The game that was launched, e.g. STEAM_123.")
+                prop("leaveOut", "array", "Config keys, env var names or \"execArgs\" from the launch that shouldn't be saved.") {
+                    putJsonObject("items") { put("type", "string") }
+                }
+            },
+            required = listOf("appId"),
+        ),
+        toolAnnotations = writeAnnotations,
+    ) { request ->
+        runTool("save_launch_config") {
+            val appId = request.stringArg("appId")?.takeIf { it.isNotBlank() } ?: throw ToolArgumentException("appId is required")
+            val leaveOut = request.stringListArg("leaveOut").orEmpty().toSet()
+            val launch = McpLaunchSession.lastLaunch
+                ?: return@runTool toolError("Nothing was launched with launch_game since GameNative was opened")
+            if (launch.appId != appId) return@runTool toolError("The last launch_game launch was ${launch.appId}, not '$appId'")
+            // While a launch's settings are in effect, the container would go back to its saved ones when it's written.
+            fun busy(): String? = when {
+                PluviaApp.xEnvironment != null -> "A game is running; stop it first so the change isn't overwritten."
+                McpLaunchSession.configOverrides(appId) != null -> "The launch hasn't fully ended yet; retry in a few seconds."
+                else -> null
+            }
+            busy()?.let { return@runTool toolError(it) }
+
+            val launchConfig = launch.config?.let { Json.parseToJsonElement(it.toString()).jsonObject } ?: JsonObject(emptyMap())
+            val configFile = findContainer(appContext, appId).configFile
+            val saved = readConfig(configFile)
+            val changes = launchChanges(saved, launchConfig, launch.env, launch.execArgs, leaveOut)
+            if (changes.isEmpty()) {
+                return@runTool buildJsonObject {
+                    put("containerId", appId)
+                    put("changed", false)
+                }
+            }
+
+            val lines = configPromptLines(saved, changes)
+            val rows = promptRows(lines)
+            if (rows > MAX_PROMPT_ROWS) {
+                return@runTool toolError(
+                    "Too much for one prompt: the list would take about $rows rows on the device and $MAX_PROMPT_ROWS fit. " +
+                        "Nothing was saved. Save it in several calls, with a part of it in leaveOut each time:\n" + lines.joinToString("\n"),
+                )
+            }
+            val localized = LocaleHelper.applyLanguage(appContext, PrefManager.appLanguage)
+            val approved = McpApprovals.confirm(
+                appContext,
+                title = localized.getString(R.string.mcp_save_launch_title, ContainerUtils.resolveGameName(appId)),
+                text = lines.joinToString("\n"),
+                what = "save launch config of $appId",
+                canAllowAll = true,
+            )
+            if (!approved) return@runTool toolError("Saving was denied on the device (or not answered within 60 s). Nothing was saved.")
+
+            // A game may have started, or the config changed, while the prompt was open.
+            busy()?.let { return@runTool toolError("$it Nothing was saved.") }
+            val latest = readConfig(configFile)
+            if (changes.keys.any { latest[it] != saved[it] }) {
+                return@runTool toolError("The config changed on the device while waiting for approval; nothing was saved. Read it again and retry.")
+            }
+            val container = findContainer(appContext, appId)
+            container.loadData(JSONObject(JsonObject(latest + changes).toString()))
+            if (!container.saveDataChecked()) return@runTool toolError("Saving the container config failed; see read_logcat.")
+
+            val after = readConfig(configFile)
+            Timber.tag(TAG).i("save_launch_config %s: %s", appId, changes.keys)
+            buildJsonObject {
+                put("containerId", appId)
+                put("changed", true)
+                putJsonObject("changes") {
+                    changes.forEach { (key, value) ->
+                        putJsonObject(key) {
+                            put("before", saved[key] ?: JsonNull)
+                            put("after", after[key] ?: JsonNull)
+                            // The app may adjust a value when it saves it.
+                            if (after[key] != value) put("requested", value)
+                        }
+                    }
+                }
             }
         }
     }
