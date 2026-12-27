@@ -135,5 +135,9 @@ class WineRegistryTextTest {
         assertEquals(WineRegistryText.Decoded("qword", "8589934591"), roundTrip("qword", "1ffffffff"))
         assertEquals(WineRegistryText.Decoded("binary", "0aff10"), roundTrip("binary", "0aFF10"))
         assertEquals(WineRegistryText.Decoded("hex(4)", "0102"), WineRegistryText.decodeValue("hex(4):01,\\\n  02"))
+        assertEquals(WineRegistryText.Decoded("multi_string", "a\u00001\u0000"), roundTrip("multi_string", "a\u00001\u0000"))
+        assertEquals(WineRegistryText.Decoded("hex(0)", "0aff"), roundTrip("hex(0)", "0aff"))
+        assertEquals("\"Player\\0\\0\"", WineRegistryText.encodeValue("string", "Player\u0000\u0000"))
+        assertEquals("\"a\\0001\"", WineRegistryText.encodeValue("string", "a\u00001"))
     }
 }

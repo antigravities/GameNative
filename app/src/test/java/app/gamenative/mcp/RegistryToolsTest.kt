@@ -31,6 +31,12 @@ class RegistryToolsTest {
     @Test fun binaryAcceptsSeparators() {
         assertEquals("01ff00", registryData("binary", "01 ff,00"))
         assertEquals("", registryData("binary", ""))
+        assertEquals("5000", registryData("hex(1)", "50 00"))
+    }
+
+    @Test fun textKeepsNulCharacters() {
+        assertEquals("Player\u0000\u0000", registryData("string", "Player\u0000\u0000"))
+        assertEquals("a\u0000b\u0000", registryData("multi_string", "a\u0000b\u0000"))
     }
 
     @Test fun badValuesAreRejected() {
@@ -40,8 +46,9 @@ class RegistryToolsTest {
             "dword" to "abc",
             "binary" to "0",
             "binary" to "zz",
-            "string" to "a\u0000b",
-            "multi_string" to "a",
+            "hex(1)" to "5",
+            "hex()" to "50",
+            "unknown" to "a",
         ).forEach { (type, value) ->
             assertThrows(ToolArgumentException::class.java) { registryData(type, value) }
         }
