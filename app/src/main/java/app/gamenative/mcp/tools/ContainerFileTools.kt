@@ -39,7 +39,7 @@ private fun drivesOf(container: Container): List<Drive> = buildList {
     }
 }
 
-private fun findContainer(context: Context, containerId: String?): Container {
+internal fun findContainer(context: Context, containerId: String?): Container {
     if (containerId.isNullOrBlank()) throw ToolArgumentException("containerId is required")
     return ContainerManager(context).getContainerById(containerId)
         ?: throw ToolArgumentException("No container with id '$containerId'")

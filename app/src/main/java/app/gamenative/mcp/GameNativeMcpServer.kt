@@ -12,6 +12,7 @@ import app.gamenative.mcp.tools.registerInputTools
 import app.gamenative.mcp.tools.registerLaunchTools
 import app.gamenative.mcp.tools.registerPerfTools
 import app.gamenative.mcp.tools.registerProcessTools
+import app.gamenative.mcp.tools.registerRegistryTools
 import app.gamenative.mcp.tools.registerScreenshotTools
 import app.gamenative.mcp.tools.registerLogTools
 import io.modelcontextprotocol.kotlin.sdk.server.Server
@@ -45,6 +46,7 @@ object GameNativeMcpServer {
         registerContainerFileTools(context)
         registerLaunchTools(context)
         registerConfigTools(context)
+        registerRegistryTools(context)
         registerPerfTools(context)
         registerProcessTools()
         registerScreenshotTools(context)
