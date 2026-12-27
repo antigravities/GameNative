@@ -3,6 +3,7 @@ package app.gamenative.ui.screen.xserver
 import android.graphics.PointF
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.view.InputDevice
 import android.view.KeyEvent
@@ -75,11 +76,16 @@ class PhysicalControllerHandler(
     companion object {
         private const val SCROLL_REPEAT_INTERVAL_MS = 90L
         private const val UNKNOWN_DEVICE_ID = -1
+
+        // No device has this id, so injected input uses the bindings for any controller and is tracked by itself.
+        private const val INJECTED_DEVICE_ID = -1000
         private const val SEQUENCE_PRESS_MS = 80L
 
         // Hysteresis for triggers bound to keys/buttons; analog bindings follow any pull.
         private const val TRIGGER_PRESS_THRESHOLD = 0.05f
         private const val TRIGGER_RELEASE_THRESHOLD = 0.03f
+
+        private val STICK_AXES = intArrayOf(MotionEvent.AXIS_X, MotionEvent.AXIS_Y, MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ)
 
         private val JOYSTICK_AXES = intArrayOf(
             MotionEvent.AXIS_X,
@@ -313,6 +319,36 @@ class PhysicalControllerHandler(
             }
         }
         return false
+    }
+
+    /**
+     * Presses or releases one physical input through the profile's bindings, without a device behind it.
+     * [keyCode] is the one its binding is stored under. A stick direction goes all the way and skips the
+     * stick settings. Returns false when the bindings don't cover it, as for a real event: the game should
+     * get plain gamepad input then. Main thread only.
+     */
+    fun injectInput(keyCode: Int, pressed: Boolean): Boolean {
+        val axis = STICK_AXES.indexOfFirst { axis ->
+            keyCode == ExternalControllerBinding.getKeyCodeForAxis(axis, 1.toByte()) ||
+                keyCode == ExternalControllerBinding.getKeyCodeForAxis(axis, (-1).toByte())
+        }
+        if (axis < 0) {
+            val now = SystemClock.uptimeMillis()
+            val action = if (pressed) KeyEvent.ACTION_DOWN else KeyEvent.ACTION_UP
+            return onKeyEvent(KeyEvent(now, now, action, keyCode, 0, 0, INJECTED_DEVICE_ID, 0))
+        }
+        val controller = profile?.getController(INJECTED_DEVICE_ID) ?: return false
+        val source = PhysicalInputSource(INJECTED_DEVICE_ID, keyCode)
+        if (!pressed) {
+            releaseAxisDirection(source, controller)
+        } else if (!radialMenuPressed) {
+            val positive = keyCode == ExternalControllerBinding.getKeyCodeForAxis(STICK_AXES[axis], 1.toByte())
+            val binding = bindingCacheEntry(controller, INJECTED_DEVICE_ID).bindings[keyCode]
+            holdAxisDirection(source, binding, if (positive) 1f else -1f, controller)
+        }
+        sendGamepadState()
+        // Like a real stick, a direction without a binding does nothing.
+        return true
     }
 
     private fun deviceHasTriggerAxis(device: InputDevice?, keyCode: Int): Boolean {

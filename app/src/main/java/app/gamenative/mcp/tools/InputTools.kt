@@ -113,6 +113,12 @@ internal sealed interface InputStep {
     /** One or more gamepad buttons, pressed and released together. */
     data class Pad(val buttons: List<PadButton>, val action: PressAction, val holdMs: Int) : InputStep
 
+    /**
+     * One or more inputs of the physical controller, by the key code their binding is stored under, pressed
+     * and released together. Unlike [Pad] and [Stick], they go through the game's controller bindings.
+     */
+    data class Controller(val keyCodes: List<Int>, val action: PressAction, val holdMs: Int) : InputStep
+
     /** A gamepad stick; [x] / [y] are -1..1, with -1 left / up. */
     data class Stick(val right: Boolean, val x: Float, val y: Float, val action: PressAction, val holdMs: Int) : InputStep
 }
@@ -174,6 +180,32 @@ private fun parsePadButtons(name: String, step: Int): List<PadButton> {
     }
     if (buttons.toSet().size != buttons.size) throw ToolArgumentException("Step $step: a button appears twice in '$name'")
     return buttons
+}
+
+/** "a" or several pressed together, e.g. "left_stick_up+rb", with the names of get_controller_config. */
+private fun parseControllerInputs(name: String, step: Int): List<Int> {
+    val keyCodes = name.split('+').map { part ->
+        try {
+            parseControllerInput(part)
+        } catch (e: ToolArgumentException) {
+            throw ToolArgumentException("Step $step: ${e.message}")
+        }
+    }
+    if (keyCodes.toSet().size != keyCodes.size) throw ToolArgumentException("Step $step: an input appears twice in '$name'")
+    return keyCodes
+}
+
+/** The gamepad button a physical one is without bindings, or null for a stick direction or a button gamepads don't have. */
+internal fun plainPadButton(keyCode: Int): PadButton? {
+    val id = controllerInputName(keyCode).removePrefix("dpad_")
+    return PadButton.entries.firstOrNull { it.id == id }
+}
+
+/** Where the left or [right] stick is while the directions among [held] are pushed: x to y, -1 is left / up. */
+internal fun stickPosition(held: Set<Int>, right: Boolean): Pair<Float, Float> {
+    fun pushed(direction: String): Float =
+        if (CONTROLLER_INPUTS.getValue("${if (right) "right" else "left"}_stick_$direction") in held) 1f else 0f
+    return (pushed("right") - pushed("left")) to (pushed("down") - pushed("up"))
 }
 
 private fun JsonObject.axis(name: String, step: Int): Float? {
@@ -263,6 +295,10 @@ internal fun parseInputSteps(actions: JsonArray): List<InputStep> {
                 val name = obj.str("button", n) ?: throw ToolArgumentException("Step $n: 'button' is required")
                 InputStep.Pad(parsePadButtons(name, n), pressAction(obj, n), holdMs(obj, n, DEFAULT_PAD_HOLD_MS))
             }
+            "controller" -> {
+                val name = obj.str("input", n) ?: throw ToolArgumentException("Step $n: 'input' is required")
+                InputStep.Controller(parseControllerInputs(name, n), pressAction(obj, n), holdMs(obj, n, DEFAULT_PAD_HOLD_MS))
+            }
             "stick" -> {
                 val right = when (val s = obj.str("stick", n) ?: "left") {
                     "left" -> false
@@ -276,7 +312,7 @@ internal fun parseInputSteps(actions: JsonArray): List<InputStep> {
                 InputStep.Stick(right, x ?: 0f, y ?: 0f, action, holdMs(obj, n, DEFAULT_PAD_HOLD_MS))
             }
             else -> throw ToolArgumentException(
-                "Step $n: unknown type \"$type\" (key, text, move, move_relative, click, scroll, gamepad, stick or wait)",
+                "Step $n: unknown type \"$type\" (key, text, move, move_relative, click, scroll, controller, gamepad, stick or wait)",
             )
         }
     }
@@ -293,6 +329,7 @@ internal fun stepWaitMs(step: InputStep): Int = when (step) {
     is InputStep.Text -> step.text.codePointCount(0, step.text.length) * CHAR_DELAY_MS
     is InputStep.Pad -> if (step.action == PressAction.TAP) step.holdMs + PAD_RELEASE_MS else 0
     is InputStep.Stick -> if (step.action == PressAction.TAP) step.holdMs + PAD_RELEASE_MS else 0
+    is InputStep.Controller -> if (step.action == PressAction.TAP) step.holdMs + PAD_RELEASE_MS else 0
     else -> 0
 }
 
@@ -309,6 +346,7 @@ private suspend fun runSteps(xServer: XServer, steps: List<InputStep>): List<Str
     val untyped = mutableListOf<String>()
     val pad = GamepadState()
     var padUsed = false
+    val heldInputs = LinkedHashSet<Int>()
 
     fun keyDown(k: XKeycode) { xServer.injectKeyPress(k); heldKeys += k }
     fun keyUp(k: XKeycode) { xServer.injectKeyRelease(k); heldKeys -= k }
@@ -329,6 +367,26 @@ private suspend fun runSteps(xServer: XServer, steps: List<InputStep>): List<Str
         padUsed = true
         pad.change()
         sendPad()
+    }
+
+    // Same route as the real controller's events, which also arrive on the main thread.
+    suspend fun controllerInput(keyCode: Int, pressed: Boolean) {
+        if (pressed) heldInputs += keyCode else heldInputs -= keyCode
+        val bound = withContext(Dispatchers.Main.immediate) {
+            PluviaApp.radialMenuCoordinator?.injectControllerInput(keyCode, pressed) == true
+        }
+        if (bound) return
+        val button = plainPadButton(keyCode)
+        if (button != null) {
+            setPad { setButton(button, pressed) }
+        } else {
+            setPad {
+                val (leftX, leftY) = stickPosition(heldInputs, right = false)
+                val (rightX, rightY) = stickPosition(heldInputs, right = true)
+                updateThumbstick(false, leftX, leftY)
+                updateThumbstick(true, rightX, rightY)
+            }
+        }
     }
 
     try {
@@ -390,6 +448,16 @@ private suspend fun runSteps(xServer: XServer, steps: List<InputStep>): List<Str
                         delay(PAD_RELEASE_MS.toLong())
                     }
                 }
+                is InputStep.Controller -> when (step.action) {
+                    PressAction.DOWN -> step.keyCodes.forEach { controllerInput(it, true) }
+                    PressAction.UP -> step.keyCodes.asReversed().forEach { controllerInput(it, false) }
+                    PressAction.TAP -> {
+                        step.keyCodes.forEach { controllerInput(it, true) }
+                        delay(step.holdMs.toLong())
+                        step.keyCodes.asReversed().forEach { controllerInput(it, false) }
+                        delay(PAD_RELEASE_MS.toLong())
+                    }
+                }
                 is InputStep.Stick -> {
                     if (step.action != PressAction.UP) setPad { updateThumbstick(step.right, step.x, step.y) }
                     if (step.action == PressAction.TAP) delay(step.holdMs.toLong())
@@ -403,6 +471,7 @@ private suspend fun runSteps(xServer: XServer, steps: List<InputStep>): List<Str
         withContext(NonCancellable) {
             heldKeys.toList().forEach { runCatching { xServer.injectKeyRelease(it) } }
             heldButtons.toList().forEach { runCatching { xServer.injectPointerButtonRelease(it) } }
+            heldInputs.toList().forEach { runCatching { controllerInput(it, false) } }
             if (padUsed) {
                 pad.copy(GamepadState())
                 runCatching { sendPad() }
@@ -462,13 +531,17 @@ fun Server.registerInputTools(context: Context) {
             "move {x, y}; move_relative {dx, dy}; click {button: left|right|middle, action: tap|down|up, " +
             "x?, y?, holdMs}; scroll {direction: up|down, amount}; " +
             "gamepad {button, action: tap|down|up, holdMs}; stick {stick: left|right, x, y, action: tap|down|up, " +
-            "holdMs}; wait {ms}. Key names: letters, digits, " +
+            "holdMs}; controller {input, action: tap|down|up, holdMs}; wait {ms}. Key names: letters, digits, " +
             "F1-F12, ESC, ENTER, SPACE, TAB, BKSP, DEL, UP/DOWN/LEFT/RIGHT, SHIFT, CTRL, ALT, HOME, END, " +
             "PAGEUP, PAGEDOWN, … (case-insensitive). A key may be a combo joined with +, e.g. " +
             "ctrl+c, alt+enter, ctrl+shift+esc: its keys are pressed in order and released in " +
             "reverse (down/up press or release them all). Gamepad buttons (Xbox layout, player 1): " +
             "${PadButton.entries.joinToString { it.id }} (up/down/left/right are the d-pad); join with + to press " +
             "several together, e.g. down+right. Stick x/y go from -1 (left/up) to 1 (right/down); up centres it. " +
+            "Controller steps press the physical controller's inputs, so they do whatever the game's controller " +
+            "bindings say, while gamepad and stick steps skip those. Input names are those of " +
+            "get_controller_config, e.g. rb, dpad_up or left_stick_up (all the way, without the stick settings); " +
+            "join with + for several. " +
             "Gamepad steps share player 1 with the real controls, so the user pressing something at the same " +
             "time can interfere. For moves, x/y are game-screen pixels (screenWidth x " +
             "screenHeight in the result): scale take_screenshot coordinates by screenWidth / its " +
@@ -495,7 +568,7 @@ fun Server.registerInputTools(context: Context) {
             // Re-read after the prompt: the game may have exited while it was open.
             val xServer = PluviaApp.xServerView?.getxServer()
             if (PluviaApp.xEnvironment == null || xServer == null) return@runTool toolError("No game is running")
-            if (xServer.winHandler == null && steps.any { it is InputStep.Pad || it is InputStep.Stick }) {
+            if (xServer.winHandler == null && steps.any { it is InputStep.Pad || it is InputStep.Stick || it is InputStep.Controller }) {
                 return@runTool toolError("The game's controller support isn't up yet; retry in a few seconds. Nothing was sent.")
             }
 

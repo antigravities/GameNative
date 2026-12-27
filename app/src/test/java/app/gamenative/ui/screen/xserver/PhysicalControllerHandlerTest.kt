@@ -67,6 +67,41 @@ class PhysicalControllerHandlerTest {
     }
 
     @Test
+    fun `injected input goes through the bindings for any controller`() {
+        val upSource = ExternalControllerBinding.getKeyCodeForAxis(MotionEvent.AXIS_Y, -1)
+        val controller = motionController(KeyEvent.KEYCODE_BUTTON_R1, Binding.GAMEPAD_BUTTON_A).apply {
+            addControllerBinding(
+                ExternalControllerBinding().apply {
+                    setKeyCode(upSource)
+                    setBinding(Binding.GAMEPAD_DPAD_UP)
+                },
+            )
+        }
+        val gamepadState = GamepadState()
+        val profile = mock<ControlsProfile>()
+        whenever(profile.getController(org.mockito.kotlin.any<Int>())).thenReturn(controller)
+        whenever(profile.gamepadState).thenReturn(gamepadState)
+        val handler = PhysicalControllerHandler(profile, mock<XServer>(), gamepadStateSender = {})
+
+        try {
+            assertTrue(handler.injectInput(KeyEvent.KEYCODE_BUTTON_R1, true))
+            assertTrue(gamepadState.isPressed(ExternalController.IDX_BUTTON_A.toInt()))
+            assertTrue(handler.injectInput(KeyEvent.KEYCODE_BUTTON_R1, false))
+            assertFalse(gamepadState.isPressed(ExternalController.IDX_BUTTON_A.toInt()))
+
+            assertTrue(handler.injectInput(upSource, true))
+            assertTrue(gamepadState.dpad[0])
+            assertTrue(handler.injectInput(upSource, false))
+            assertFalse(gamepadState.dpad[0])
+
+            // No binding: the caller sends the plain gamepad button.
+            assertFalse(handler.injectInput(KeyEvent.KEYCODE_BUTTON_L1, true))
+        } finally {
+            handler.cleanup()
+        }
+    }
+
+    @Test
     fun `sub-pixel stick mouse movement accumulates into pointer output`() {
         val deviceId = 42
         val rightSource = ExternalControllerBinding.getKeyCodeForAxis(MotionEvent.AXIS_X, 1)

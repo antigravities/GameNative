@@ -522,8 +522,9 @@ fun Server.registerControllerConfigTools(context: Context) {
         name = "get_controller_config",
         title = "Get controller config",
         description = "Returns what the physical controller does in the running game, or in another one by containerId: " +
-            "bindings by input, stick settings and mouse speed (cursorSpeed). An input that isn't in bindings " +
-            "reaches the game as a normal gamepad's; so does everything when hasBindings is false. A stick " +
+            "bindings by input, stick settings and mouse speed (cursorSpeed). A button that isn't in bindings " +
+            "reaches the game as a normal gamepad's, a stick direction does nothing; when hasBindings is false, " +
+            "everything reaches it as a normal gamepad's. A stick " +
             "bound to a gamepad stick keeps its real direction, so the default left_stick_up with " +
             "GAMEPAD_LEFT_THUMB_DOWN is not upside down. The stick settings only apply when stickSettingsOn is " +
             "true. Controllers in controllersWithTheirOwnBindings ignore these bindings. On-screen controls and " +
@@ -553,8 +554,8 @@ fun Server.registerControllerConfigTools(context: Context) {
             "MOUSE_MOVE_UP/DOWN/LEFT/RIGHT, MOUSE_SCROLL_UP/DOWN; GAMEPAD_BUTTON_A/B/X/Y/L1/R1/L2/R2/L3/R3/START/" +
             "SELECT, GAMEPAD_DPAD_UP/…, GAMEPAD_LEFT_THUMB_UP/…, GAMEPAD_RIGHT_THUMB_UP/…; OPEN_NAVIGATION_MENU, " +
             "SHOW_KEYBOARD, ALT_ENTER, OPEN_RADIAL_MENU, GYRO_MODIFIER; NONE makes the input do nothing. An unknown " +
-            "name returns the full list. send_game_input's gamepad steps go straight to the game and skip these " +
-            "bindings, so ask the user to try them on the real controller.",
+            "name returns the full list. Try the result with send_game_input's controller steps; its gamepad steps skip " +
+            "these bindings.",
         inputSchema = ToolSchema(
             properties = buildJsonObject {
                 prop("containerId", "string", containerIdDescription)

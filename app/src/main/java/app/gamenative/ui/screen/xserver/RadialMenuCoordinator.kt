@@ -139,6 +139,10 @@ class RadialMenuCoordinator(
         physicalControllerHandler = handler
     }
 
+    /** See [PhysicalControllerHandler.injectInput]; false too while the game has no controller handling yet. */
+    fun injectControllerInput(keyCode: Int, pressed: Boolean): Boolean =
+        physicalControllerHandler?.injectInput(keyCode, pressed) == true
+
     fun setProfile(profile: ControlsProfile?) {
         cancelBindingDispatches()
         activeControlsProfile = profile
