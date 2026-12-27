@@ -236,6 +236,7 @@ import com.winlator.core.SharedComponents
 import com.winlator.core.TarCompressorUtils
 import com.winlator.core.Win32AppWorkarounds
 import com.winlator.core.WineInfo
+import com.winlator.core.WineLogWriter
 import com.winlator.core.WineRegistryEditor
 import com.winlator.core.WineStartMenuCreator
 import com.winlator.core.WineThemeManager
@@ -309,6 +310,8 @@ import java.nio.file.Files
 import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 import java.util.Arrays
 import java.util.Locale
 import kotlin.math.ceil
@@ -4709,22 +4712,21 @@ private fun setupXEnvironment(
     // MCP launches collect metrics from the first frame so get_performance can read the whole run.
     if (mcpLaunch != null) PowerManager.externalMetricsDemand = true
     // capture debug output to file if either Wine or Box86/64 logging is enabled
-    var logFile: File? = null
     val captureLogs = debugRun || enableWineDebug || enableBox86Logs || mcpLaunch?.captureLog == true
-    if (captureLogs) {
-        val wineLogDir = File(context.getExternalFilesDir(null), "wine_logs")
-        wineLogDir.mkdirs()
-        logFile = File(wineLogDir, if (debugRun) "debug_run_$appId.log" else "wine_debug.log")
-        if (logFile.exists()) logFile.delete()
-        if (debugRun) DebugReportUtils.startLogcatCapture(context, appId)
+    val wineLog: WineLogWriter? = when {
+        !captureLogs -> null
+        debugRun -> WineLogWriter.start(DebugReportUtils.wineLogFile(context, appId))
+        else -> {
+            val startedAt = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.ROOT))
+            WineLogWriter.startCurrent(File(context.getExternalFilesDir(null), "wine_logs"), "=== $appId, $startedAt ===")
+        }
     }
+    if (debugRun) DebugReportUtils.startLogcatCapture(context, appId)
 
     GuestOutputTail.reset()
     ProcessHelper.addDebugCallback { line ->
         GuestOutputTail.append(line)
-        if (captureLogs) {
-            logFile?.appendText(line + "\n")
-        }
+        wineLog?.append(line)
     }
 
     val rootPath = imageFs.getRootDir().getPath()
