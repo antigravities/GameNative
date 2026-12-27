@@ -2,7 +2,8 @@ package app.gamenative.powercontrol.metrics
 
 import java.io.BufferedWriter
 import java.io.File
-import java.io.FileWriter
+import java.io.FileOutputStream
+import java.io.OutputStreamWriter
 import timber.log.Timber
 
 /**
@@ -20,6 +21,7 @@ class JsonlSessionLog(
         const val DEFAULT_MAX_SESSION_FILES = 5
     }
 
+    private var stream: FileOutputStream? = null
     private var writer: BufferedWriter? = null
     private var file: File? = null
     private var bytes = 0L
@@ -28,6 +30,7 @@ class JsonlSessionLog(
     val path: String?
         get() = file?.absolutePath
 
+    @Synchronized
     fun open(directory: File, sessionStartMillis: Long) {
         try {
             directory.mkdirs()
@@ -37,14 +40,18 @@ class JsonlSessionLog(
             file = target
             bytes = target.length()
             capReached = false
-            writer = BufferedWriter(FileWriter(target, true))
+            val output = FileOutputStream(target, true)
+            stream = output
+            writer = BufferedWriter(OutputStreamWriter(output, Charsets.UTF_8))
         } catch (e: Exception) {
             Timber.tag(tag).e(e, "Failed to open %s log", filePrefix)
             writer = null
+            stream = null
             file = null
         }
     }
 
+    @Synchronized
     fun append(line: String) {
         val target = writer ?: return
         if (capReached) return
@@ -70,13 +77,30 @@ class JsonlSessionLog(
         }
     }
 
-    fun close() {
+    /** Waits until everything appended so far is on disk, so it survives a power loss. */
+    @Synchronized
+    fun sync() {
         try {
+            stream?.fd?.sync()
+        } catch (e: Exception) {
+            Timber.tag(tag).w(e, "Failed to sync log")
+        }
+    }
+
+    /** [lastLine] is written even if the log reached its size cap. */
+    @Synchronized
+    fun close(lastLine: String? = null) {
+        try {
+            lastLine?.let {
+                writer?.write(it)
+                writer?.newLine()
+            }
             writer?.flush()
             writer?.close()
         } catch (_: Exception) {
         }
         writer = null
+        stream = null
         file = null
         bytes = 0L
         capReached = false
