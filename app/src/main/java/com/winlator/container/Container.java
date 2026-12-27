@@ -143,6 +143,7 @@ public class Container {
     private String emulator = DEFAULT_EMULATOR;
     private File rootDir;
     private String installPath = "";
+    private LaunchOverrides launchOverrides;
     private JSONObject extraData;
     private JSONObject sessionMetadata;
     private String configSource = "";
@@ -877,116 +878,8 @@ public class Container {
     /** Checked persistence for callers that must not report success after a failed write. */
     public boolean saveDataChecked() {
         try {
-            JSONObject data = new JSONObject();
-            data.put("id", id);
-            data.put("name", name);
-            data.put("screenSize", screenSize);
-            data.put("envVars", envVars);
-            data.put("cpuList", cpuList);
-            data.put("cpuListWoW64", cpuListWoW64);
-            data.put("graphicsDriver", graphicsDriver);
-            data.put("graphicsDriverVersion", graphicsDriverVersion); // Ensure this is added
-            if (!graphicsDriverConfig.isEmpty()) data.put("graphicsDriverConfig", graphicsDriverConfig);
-            data.put("rendererPresentMode", rendererPresentMode);
-            data.put("displayRendererMode", displayRenderer);
-            data.put("displayServer", displayServer);
-            data.put("xrRefreshRate", xrRefreshRate);
-            data.put("xrRenderScale", xrRenderScale);
-            data.put("sfCompatMode", sfCompatMode);
-            data.put("dxwrapper", dxwrapper);
-            if (!dxwrapperConfig.isEmpty()) data.put("dxwrapperConfig", dxwrapperConfig);
-            data.put("audioDriver", audioDriver);
-            data.put("pulseaudioLowLatency", pulseaudioLowLatency);
-            data.put("gnaudioLowLatency", gnaudioLowLatency);
-            data.put("micEnabled", micEnabled);
-            data.put("wincomponents", wincomponents);
-            data.put("drives", drives);
-            data.put("showFPS", showFPS);
-            data.put("launchImmersiveMode", launchImmersiveMode);
-            data.put("launchRealSteam", launchRealSteam);
-            data.put("launchBionicSteam", launchBionicSteam);
-            data.put("enableAnticheat", enableAnticheat);
-            data.put("anticheatUserSet", anticheatUserSet);
-            data.put("allowSteamUpdates", allowSteamUpdates);
-            data.put("inputType", inputType);
-            data.put("dinputMapperType", dinputMapperType);
-            data.put("wow64Mode", wow64Mode);
-            data.put("startupSelection", startupSelection);
-            data.put("box86Version", box86Version);
-            data.put("box64Version", box64Version);
-            data.put("box86Preset", box86Preset);
-            data.put("box64Preset", box64Preset);
-            data.put("fexcorePreset", fexcorePreset);
-            data.put("desktopTheme", desktopTheme);
-            data.put("extraData", extraData);
-            data.put("sessionMetadata", sessionMetadata);
-            data.put("configSource", configSource);
-            data.put("rcfileId", rcfileId);
-            data.put("midiSoundFont", midiSoundFont);
-            data.put("lc_all", lc_all);
-            data.put("primaryController", primaryController);
-            data.put("controllerMapping", controllerMapping);
-            data.put("execArgs", execArgs);
-            data.put("executablePath", executablePath);
-            data.put("needsUnpacking", needsUnpacking);
-            data.put("sdlControllerAPI", sdlControllerAPI);
-            data.put("fasterExternalLoading", fasterExternalLoading);
-            data.put("disableEpicOverlay", disableEpicOverlay);
-            // Disable mouse input flag
-            data.put("disableMouseInput", disableMouseInput);
-            // Touchscreen mode flag
-            data.put("touchscreenMode", touchscreenMode);
-            // Shooter mode flag
-            data.put("shooterMode", shooterMode);
-            data.put("openKeyboardOnGameRequest", openKeyboardOnGameRequest);
-            // Gesture configuration JSON
-            if (gestureConfig != null && !gestureConfig.isEmpty()) {
-                data.put("gestureConfig", gestureConfig);
-            }
-            // Shooter mode configuration JSON
-            if (shooterConfig != null && !shooterConfig.isEmpty()) {
-                data.put("shooterConfig", shooterConfig);
-            }
-            data.put("externalDisplayMode", externalDisplayMode);
-            data.put("externalDisplaySwap", externalDisplaySwap);
-            data.put("useDRI3", useDRI3);
-            data.put("hdrEnabled", hdrEnabled);
-            data.put("installPath", installPath);
-            data.put("steamType", steamType);
-            data.put("language", language);
-            data.put("containerVariant", containerVariant);
-            if (!getBasePrefix().isEmpty()) data.put("basePrefix", basePrefix);
-            data.put("emulator", emulator);
-            data.put("fexcoreVersion", fexcoreVersion);
-
-            // Force DLC setting
-            data.put("forceDlc", forceDlc);
-
-            // Local saves only setting
-            data.put("localSavesOnly", localSavesOnly);
-
-            // Steam offline mode setting
-            data.put("steamOfflineMode", steamOfflineMode);
-            data.put("loadMods", loadMods);
-
-            // Steam offline mode setting
-            data.put("epicOfflineMode", epicOfflineMode);
-
-            // Use Legacy DRM setting
-            data.put("useLegacyDRM", useLegacyDRM);
-
-            // Unpack Files setting
-            data.put("unpackFiles", unpackFiles);
-
-            // Process suspend policy setting
-            data.put("suspendPolicy", suspendPolicy);
-            data.put("portraitMode", portraitMode);
-            data.put("portraitBelowCutout", portraitBelowCutout);
-
-            // wine is the absent-key default, so wine container JSON stays as it was.
-            if (RUNTIME_WEBVIEW.equals(runtime)) data.put("runtime", runtime);
-
-            if (!WineInfo.isMainWineVersion(wineVersion)) data.put("wineVersion", wineVersion);
+            JSONObject data = toJson();
+            if (launchOverrides != null) launchOverrides.putSavedValues(data);
             String content = data.toString();
             if (!FileUtils.writeString(getConfigFile(), content)) return false;
             if (!FileUtils.writeString(getConfigBackupFile(), content)) {
@@ -1000,7 +893,144 @@ public class Container {
         }
     }
 
+    /**
+     * Loads data with some values replaced for one launch. For those, saveData() keeps writing what was in
+     * data, whatever happens to them during the session.
+     */
+    public void loadDataForLaunch(JSONObject data, JSONObject overrides) throws JSONException {
+        LaunchOverrides applied = new LaunchOverrides(data, overrides);
+        loadData(data);
+        applied.setLoaded(toJson());
+        launchOverrides = applied;
+    }
+
+    /** Call when the user edited the config, before saving it: overridden values they changed are saved too. */
+    public void keepEditedLaunchOverrides() {
+        if (launchOverrides == null) return;
+        try {
+            launchOverrides.forgetEdited(toJson());
+        }
+        catch (JSONException e) {
+            Log.e("Container", "Failed to compare launch overrides: " + e);
+        }
+    }
+
+    private JSONObject toJson() throws JSONException {
+        JSONObject data = new JSONObject();
+        data.put("id", id);
+        data.put("name", name);
+        data.put("screenSize", screenSize);
+        data.put("envVars", envVars);
+        data.put("cpuList", cpuList);
+        data.put("cpuListWoW64", cpuListWoW64);
+        data.put("graphicsDriver", graphicsDriver);
+        data.put("graphicsDriverVersion", graphicsDriverVersion); // Ensure this is added
+        if (!graphicsDriverConfig.isEmpty()) data.put("graphicsDriverConfig", graphicsDriverConfig);
+        data.put("rendererPresentMode", rendererPresentMode);
+        data.put("displayRendererMode", displayRenderer);
+        data.put("displayServer", displayServer);
+        data.put("xrRefreshRate", xrRefreshRate);
+        data.put("xrRenderScale", xrRenderScale);
+        data.put("sfCompatMode", sfCompatMode);
+        data.put("dxwrapper", dxwrapper);
+        if (!dxwrapperConfig.isEmpty()) data.put("dxwrapperConfig", dxwrapperConfig);
+        data.put("audioDriver", audioDriver);
+        data.put("pulseaudioLowLatency", pulseaudioLowLatency);
+        data.put("gnaudioLowLatency", gnaudioLowLatency);
+        data.put("micEnabled", micEnabled);
+        data.put("wincomponents", wincomponents);
+        data.put("drives", drives);
+        data.put("showFPS", showFPS);
+        data.put("launchImmersiveMode", launchImmersiveMode);
+        data.put("launchRealSteam", launchRealSteam);
+        data.put("launchBionicSteam", launchBionicSteam);
+        data.put("enableAnticheat", enableAnticheat);
+        data.put("anticheatUserSet", anticheatUserSet);
+        data.put("allowSteamUpdates", allowSteamUpdates);
+        data.put("inputType", inputType);
+        data.put("dinputMapperType", dinputMapperType);
+        data.put("wow64Mode", wow64Mode);
+        data.put("startupSelection", startupSelection);
+        data.put("box86Version", box86Version);
+        data.put("box64Version", box64Version);
+        data.put("box86Preset", box86Preset);
+        data.put("box64Preset", box64Preset);
+        data.put("fexcorePreset", fexcorePreset);
+        data.put("desktopTheme", desktopTheme);
+        data.put("extraData", extraData);
+        data.put("sessionMetadata", sessionMetadata);
+        data.put("configSource", configSource);
+        data.put("rcfileId", rcfileId);
+        data.put("midiSoundFont", midiSoundFont);
+        data.put("lc_all", lc_all);
+        data.put("primaryController", primaryController);
+        data.put("controllerMapping", controllerMapping);
+        data.put("execArgs", execArgs);
+        data.put("executablePath", executablePath);
+        data.put("needsUnpacking", needsUnpacking);
+        data.put("sdlControllerAPI", sdlControllerAPI);
+        data.put("fasterExternalLoading", fasterExternalLoading);
+        data.put("disableEpicOverlay", disableEpicOverlay);
+        // Disable mouse input flag
+        data.put("disableMouseInput", disableMouseInput);
+        // Touchscreen mode flag
+        data.put("touchscreenMode", touchscreenMode);
+        // Shooter mode flag
+        data.put("shooterMode", shooterMode);
+        data.put("openKeyboardOnGameRequest", openKeyboardOnGameRequest);
+        // Gesture configuration JSON
+        if (gestureConfig != null && !gestureConfig.isEmpty()) {
+            data.put("gestureConfig", gestureConfig);
+        }
+        // Shooter mode configuration JSON
+        if (shooterConfig != null && !shooterConfig.isEmpty()) {
+            data.put("shooterConfig", shooterConfig);
+        }
+        data.put("externalDisplayMode", externalDisplayMode);
+        data.put("externalDisplaySwap", externalDisplaySwap);
+        data.put("useDRI3", useDRI3);
+        data.put("hdrEnabled", hdrEnabled);
+        data.put("installPath", installPath);
+        data.put("steamType", steamType);
+        data.put("language", language);
+        data.put("containerVariant", containerVariant);
+        if (!getBasePrefix().isEmpty()) data.put("basePrefix", basePrefix);
+        data.put("emulator", emulator);
+        data.put("fexcoreVersion", fexcoreVersion);
+
+        // Force DLC setting
+        data.put("forceDlc", forceDlc);
+
+        // Local saves only setting
+        data.put("localSavesOnly", localSavesOnly);
+
+        // Steam offline mode setting
+        data.put("steamOfflineMode", steamOfflineMode);
+        data.put("loadMods", loadMods);
+
+        // Steam offline mode setting
+        data.put("epicOfflineMode", epicOfflineMode);
+
+        // Use Legacy DRM setting
+        data.put("useLegacyDRM", useLegacyDRM);
+
+        // Unpack Files setting
+        data.put("unpackFiles", unpackFiles);
+
+        // Process suspend policy setting
+        data.put("suspendPolicy", suspendPolicy);
+        data.put("portraitMode", portraitMode);
+        data.put("portraitBelowCutout", portraitBelowCutout);
+
+        // wine is the absent-key default, so wine container JSON stays as it was.
+        if (RUNTIME_WEBVIEW.equals(runtime)) data.put("runtime", runtime);
+
+        if (!WineInfo.isMainWineVersion(wineVersion)) data.put("wineVersion", wineVersion);
+        return data;
+    }
+
     public void loadData(JSONObject data) throws JSONException {
+        launchOverrides = null;
         wineVersion = WineInfo.MAIN_WINE_VERSION.identifier();
         dxwrapperConfig = "";
         checkObsoleteOrMissingProperties(data);
