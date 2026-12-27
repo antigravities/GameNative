@@ -22,7 +22,8 @@ class SessionRecord(
     val endedMs: Long?,
     val lastSampleMs: Long?,
     val sampleCount: Int,
-    val avgFps: Double?,
+    /** Not the average: with only a few frames in a sample, e.g. while loading, its fps can be in the thousands. */
+    val medianFps: Double?,
     val maxCpuTempC: Double?,
     val maxGpuTempC: Double?,
     val minMemAvailableMb: Double?,
@@ -52,7 +53,7 @@ class SessionRecord(
             var endedMs: Long? = null
             var lastSampleMs: Long? = null
             var count = 0
-            var fpsSum = 0.0
+            val fps = ArrayList<Double>()
             var maxCpu: Double? = null
             var maxGpu: Double? = null
             var minMem: Double? = null
@@ -71,7 +72,7 @@ class SessionRecord(
                         fun number(key: String) = obj[key]?.jsonPrimitive?.doubleOrNull
                         lastSampleMs = at
                         count++
-                        fpsSum += number("fps") ?: 0.0
+                        number("fps")?.let { fps += it }
                         number("cpuTempC")?.let { maxCpu = maxOf(maxCpu ?: it, it) }
                         number("gpuTempC")?.let { maxGpu = maxOf(maxGpu ?: it, it) }
                         number("memAvailableMb")?.let { minMem = minOf(minMem ?: it, it) }
@@ -89,7 +90,7 @@ class SessionRecord(
                 endedMs = endedMs,
                 lastSampleMs = lastSampleMs,
                 sampleCount = count,
-                avgFps = if (count > 0) fpsSum / count else null,
+                medianFps = fps.takeIf { it.isNotEmpty() }?.sorted()?.let { it[it.size / 2] },
                 maxCpuTempC = maxCpu,
                 maxGpuTempC = maxGpu,
                 minMemAvailableMb = minMem,
