@@ -25,7 +25,7 @@ import timber.log.Timber
  *
  * Prompts for changes can also offer "Allow all for 15 min", which opens [allowAll]: until it ends,
  * those are allowed without asking and each one leaves a silent notification with what the prompt
- * would have said. New connections and file deletes never offer it and always ask.
+ * would have said. New connections and deletes never offer it and always ask.
  */
 object McpApprovals {
     private const val TAG = "McpApprovals"
