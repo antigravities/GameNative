@@ -17,10 +17,13 @@ private fun updateIniValue(content: String, key: String, value: String): String 
     }
 }
 
+/** Sets keys of an ini file at a path relative to the install folder, on every launch. */
 class IniFileFix(
     private val relativePath: String,
-    private val defaultValues: Map<String, String>,
+    private val values: (Container) -> Map<String, String>,
 ) : GameFix {
+    constructor(relativePath: String, defaultValues: Map<String, String>) : this(relativePath, { defaultValues })
+
     override fun apply(
         context: Context,
         gameId: String,
@@ -36,7 +39,7 @@ class IniFileFix(
         return runCatching {
             val original = iniFile.readText(StandardCharsets.UTF_8)
             var updated = original
-            for ((key, value) in defaultValues) {
+            for ((key, value) in values(container)) {
                 updated = updateIniValue(updated, key, value)
             }
 
