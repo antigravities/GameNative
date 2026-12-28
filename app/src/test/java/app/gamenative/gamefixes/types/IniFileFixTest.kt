@@ -105,6 +105,27 @@ class IniFileFixTest {
         assertEquals(0, container.saveCalls)
     }
 
+    @Test
+    fun steamFix70400_goesFullscreenAtTheContainersResolution() {
+        val shipped = "[setup]\r\nwinmode=1\r\nfps=0\r\nwindowpos=0\r\nscreen=2\r\ntexmode=0\r\n[option]\r\npad00=1\r\n"
+        val iniFile = File(tempDir, "recet.ini")
+
+        fun iniAfterLaunchAt(screenSize: String): String {
+            iniFile.writeText(shipped, StandardCharsets.UTF_8)
+            val container = RecordingContainer("STEAM_70400").apply { this.screenSize = screenSize }
+            STEAM_Fix_70400.apply(context, "70400", tempDir.absolutePath, "A:\\", container)
+            return iniFile.readText(StandardCharsets.UTF_8)
+        }
+
+        val fullscreen = shipped.replace("winmode=1", "winmode=0")
+        assertEquals(fullscreen.replace("screen=2", "screen=0"), iniAfterLaunchAt("640x480"))
+        assertEquals(fullscreen.replace("screen=2", "screen=1"), iniAfterLaunchAt("800x600"))
+        assertEquals(fullscreen, iniAfterLaunchAt("1024x768"))
+        assertEquals(fullscreen.replace("screen=2", "screen=3"), iniAfterLaunchAt("1280x960"))
+        // Not one of the game's resolutions
+        assertEquals(shipped, iniAfterLaunchAt("1280x720"))
+    }
+
     private fun normalizeLineEndings(text: String): String = text.replace("\r\n", "\n")
 
     private class RecordingContainer(id: String) : Container(id) {
