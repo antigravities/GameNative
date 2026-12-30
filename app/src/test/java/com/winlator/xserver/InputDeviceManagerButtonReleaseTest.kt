@@ -91,7 +91,7 @@ class InputDeviceManagerButtonReleaseTest {
     }
 
     /** In-memory little-endian X11 stream for checking exact event fields. */
-    private class RecordingOutput : XOutputStream(1024) {
+    internal class RecordingOutput : XOutputStream(1024) {
         init {
             setByteOrder(ByteOrder.LITTLE_ENDIAN)
         }
