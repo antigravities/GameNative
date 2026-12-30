@@ -229,6 +229,16 @@ public class InputDeviceManager implements Pointer.OnPointerMotionListener, Keyb
         }
     }
 
+    /**
+     * Wine selects no pointer events for a click-through window (WS_EX_TRANSPARENT), so they fall through to its desktop
+     * window, which the renderer disables to hide it. False when the pointer is on the bare desktop.
+     */
+    private boolean isOverClickThroughWindow(Bitmask eventMask) {
+        if (!pointWindow.attributes.isEnabled()) return false;
+        Window receiver = pointWindow.getAncestorWithEventMask(eventMask);
+        return receiver != null && !receiver.attributes.isEnabled();
+    }
+
     @Override
     public void onPointerMove(short x, short y) {
         updatePointWindow();
@@ -241,7 +251,15 @@ public class InputDeviceManager implements Pointer.OnPointerMotionListener, Keyb
             short[] localPoint = eventWindow.rootPointToLocal(x, y);
 
             Window child = eventWindow.isAncestorOf(pointWindow) ? pointWindow : null;
-            sendEvent(window, eventMask, new MotionNotify(false, xServer.windowManager.rootWindow, eventWindow, child, x, y, localPoint[0], localPoint[1], getKeyButMask()));
+            MotionNotify motionNotify = new MotionNotify(false, xServer.windowManager.rootWindow, eventWindow, child, x, y, localPoint[0], localPoint[1], getKeyButMask());
+
+            boolean grabbed = grabWindow != null && grabWindow.attributes.isEnabled();
+            if (!grabbed && isOverClickThroughWindow(eventMask)) {
+                // Wine only knows where the cursor is from the motion its windows get. Without this GetCursorPos goes
+                // stale and desktop overlay games, which wait for the cursor to reach their UI, never take input again.
+                eventWindow.sendEvent(eventMask, motionNotify);
+            }
+            else sendEvent(window, eventMask, motionNotify);
         }
     }
 
