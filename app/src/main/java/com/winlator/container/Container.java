@@ -881,9 +881,7 @@ public class Container {
     /** Checked persistence for callers that must not report success after a failed write. */
     public boolean saveDataChecked() {
         try {
-            JSONObject data = toJson();
-            if (launchOverrides != null) launchOverrides.putSavedValues(data);
-            String content = data.toString();
+            String content = getSaveJson();
             if (!FileUtils.writeString(getConfigFile(), content)) return false;
             if (!FileUtils.writeString(getConfigBackupFile(), content)) {
                 Log.w("Container", "Failed to back up the config of " + id);
@@ -894,6 +892,13 @@ public class Container {
             Log.e("Container", "Failed to save data: " + e);
             return false;
         }
+    }
+
+    /** What saveData() writes: every setting, also ones the config file doesn't have yet. */
+    public String getSaveJson() throws JSONException {
+        JSONObject data = toJson();
+        if (launchOverrides != null) launchOverrides.putSavedValues(data);
+        return data.toString();
     }
 
     /**

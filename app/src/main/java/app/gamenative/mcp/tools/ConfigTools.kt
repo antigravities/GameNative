@@ -8,6 +8,7 @@ import app.gamenative.mcp.McpApprovals
 import app.gamenative.mcp.McpLaunchSession
 import app.gamenative.utils.ContainerUtils
 import app.gamenative.utils.LocaleHelper
+import com.winlator.container.Container
 import com.winlator.container.ContainerManager
 import io.modelcontextprotocol.kotlin.sdk.server.Server
 import io.modelcontextprotocol.kotlin.sdk.types.ToolAnnotations
@@ -35,6 +36,16 @@ private val LOCKED_KEYS = setOf("id")
 private val writeAnnotations = ToolAnnotations(readOnlyHint = false, destructiveHint = true, idempotentHint = true)
 
 internal fun readConfig(file: File): JsonObject = Json.parseToJsonElement(file.readText()).jsonObject
+
+/**
+ * [container]'s config file plus the settings it doesn't have yet, with the values the app uses for them. A setting
+ * that came with an app update is only written to the file the next time the container is saved.
+ */
+internal fun readFullConfig(container: Container): JsonObject {
+    val saved = readConfig(container.configFile)
+    val all = Json.parseToJsonElement(container.saveJson).jsonObject
+    return JsonObject(saved + all.filterKeys { it !in saved })
+}
 
 private fun JsonElement.display(): String {
     val text = if (this is JsonPrimitive && isString) content else toString()
@@ -154,7 +165,7 @@ fun Server.registerConfigTools(context: Context) {
             val container = ContainerManager(appContext).getContainerById(containerId)
                 ?: return@runTool toolError("No container with id '$containerId'")
             val configFile = container.configFile
-            val before = readConfig(configFile)
+            val before = readFullConfig(container)
             val path = parsePath(before, key)
             if (path.first() in LOCKED_KEYS) throw ToolArgumentException("'${path.first()}' can't be changed")
             if (path.first() !in before) {
@@ -200,7 +211,7 @@ fun Server.registerConfigTools(context: Context) {
             if (!approved) return@runTool toolError("The change was denied on the device (or not answered within 60 s). Nothing was changed.")
 
             // The file may have changed while the prompt was open; only apply over what was shown.
-            val latest = readConfig(configFile)
+            val latest = readFullConfig(container)
             val latestValue = runCatching { latest.at(path) }.getOrElse {
                 return@runTool toolError("'$key' changed on the device while waiting for approval; nothing was changed. Read it again and retry.")
             }
