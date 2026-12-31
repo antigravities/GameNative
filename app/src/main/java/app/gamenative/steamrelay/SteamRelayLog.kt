@@ -4,6 +4,7 @@ import java.io.File
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
+import java.util.concurrent.ConcurrentHashMap
 import timber.log.Timber
 
 /**
@@ -13,10 +14,16 @@ import timber.log.Timber
  * Does nothing without a [file].
  */
 class SteamRelayLog(private val file: File?) {
+    private val last = ConcurrentHashMap<String, String>()
 
     fun begin(header: String) = write { it.writeText("=== $header, ${LocalDate.now()} ===\n") }
 
     fun line(text: String) = write { it.appendText("${LocalTime.now().format(TIME)} $text\n") }
+
+    /** Writes [text] unless the last [outcome] of [call] was the same. */
+    fun lineIfNew(call: String, outcome: String, text: String) {
+        if (last.put(call, outcome) != outcome) line(text)
+    }
 
     @Synchronized
     private fun write(block: (File) -> Unit) {

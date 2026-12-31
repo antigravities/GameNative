@@ -10,6 +10,7 @@ import io.ktor.server.cio.CIO
 import io.ktor.server.engine.EmbeddedServer
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.request.receiveText
+import io.ktor.server.response.respondBytes
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
@@ -40,7 +41,8 @@ import timber.log.Timber
 
 /**
  * Lets the Steam emulator inside Wine make some Steam calls on the real account: our gbe_fork build sends them here,
- * and [SteamInventoryRelay], [SteamTicketRelay] and [SteamLeaderboardRelay] ask Steam over the app's login.
+ * and [SteamInventoryRelay], [SteamTicketRelay], [SteamLeaderboardRelay] and [SteamFriendsRelay] ask Steam over the app's
+ * login.
  *
  * Runs only while a game that opted in is running, on 127.0.0.1, with a new key for every launch, and only answers for
  * that game. The paths are the same as classic-steam-hub's, so the emulator doesn't need to know which one it talks to.
@@ -51,7 +53,8 @@ object SteamRelayServer {
     private const val KEY_HEADER = "X-Hub-Key"
 
     /** What this server can do. The emulator asks once and keeps its normal emulation for everything that isn't listed. */
-    private val FEATURES = listOf("inventory", "session-tickets", "webapi-tickets", "encrypted-tickets", "leaderboards", "personas")
+    private val FEATURES =
+        listOf("inventory", "session-tickets", "webapi-tickets", "encrypted-tickets", "leaderboards", "personas", "friends")
 
     /** What the emulator needs to find the server. */
     data class Session(val url: String, val key: String) {
@@ -60,8 +63,11 @@ object SteamRelayServer {
 
     private val LOG = AttributeKey<SteamRelayLog>("SteamRelayLog")
 
-    /** What goes back to the emulator, and what the log says about it. */
-    private class Answer(val json: String, val summary: String)
+    /** What goes back to the emulator, and what the log says about it. [image] is sent instead of [json] if there is one. */
+    private class Answer(val json: String, val summary: String, val image: ByteArray? = null)
+
+    /** Steam answered that there is no such thing. */
+    private class NotThereException(message: String) : Exception(message)
 
     private class Running(val server: EmbeddedServer<*, *>, val inventory: SteamInventoryRelay, val tickets: SteamTicketRelay)
 
@@ -79,6 +85,7 @@ object SteamRelayServer {
         inventory: SteamInventoryRelay = SteamInventoryRelay(JavaSteamInventoryApi()),
         tickets: SteamTicketRelay = SteamTicketRelay(JavaSteamTicketApi()),
         leaderboards: SteamLeaderboardRelay = SteamLeaderboardRelay(JavaSteamLeaderboardApi()),
+        friends: SteamFriendsRelay = SteamFriendsRelay(JavaSteamFriendsApi()),
         log: SteamRelayLog = SteamRelayLog(null),
         cancelled: () -> Boolean = { false },
     ): Session? {
@@ -86,7 +93,7 @@ object SteamRelayServer {
         if (cancelled()) return null
 
         val key = ByteArray(32).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
-        val server = embeddedServer(CIO, port = 0, host = HOST) { relayModule(appId, key, inventory, tickets, leaderboards, log) }
+        val server = embeddedServer(CIO, port = 0, host = HOST) { relayModule(appId, key, inventory, tickets, leaderboards, friends, log) }
         val port = try {
             server.start(wait = false)
             runBlocking { withTimeout(5_000) { server.engine.resolvedConnectors().first().port } }
@@ -139,6 +146,7 @@ object SteamRelayServer {
         inventory: SteamInventoryRelay,
         tickets: SteamTicketRelay,
         leaderboards: SteamLeaderboardRelay,
+        friends: SteamFriendsRelay,
         log: SteamRelayLog,
     ) {
         intercept(ApplicationCallPipeline.Plugins) {
@@ -274,6 +282,33 @@ object SteamRelayServer {
                     Answer(json.toString(), "${names.size} of ${ids.size} names")
                 }
             }
+            get("/api/friends") {
+                call.steamCall(appId = null, repeated = true) {
+                    val list = friends.friends()
+                    val json = buildJsonObject {
+                        putJsonArray("friends") {
+                            list.forEach { friend ->
+                                add(
+                                    buildJsonObject {
+                                        put("steamId", friend.steamId)
+                                        put("name", friend.name)
+                                        put("state", friend.state)
+                                        put("gameId", friend.gameId.toString()) // doesn't fit in a JSON number
+                                        put("avatar", friend.avatar)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    Answer(json.toString(), "${list.size} friends")
+                }
+            }
+            get("/api/avatars/{who}") {
+                call.steamCall(appId = null) {
+                    val image = friends.avatar(call.parameters["who"].orEmpty()) ?: throw NotThereException("no picture")
+                    Answer("", "${image.size} bytes", image)
+                }
+            }
             route("/api/apps/{app}/inventory") {
                 get("/definitions") { call.steamCall(appId) { inventory.definitions(appId).let { Answer(it, "${it.length} characters") } } }
                 get("/items") { call.inventoryCall(appId) { inventory.items(appId) } }
@@ -354,13 +389,14 @@ object SteamRelayServer {
      * 200 = Steam answered. Anything else means there is no answer, which the emulator reports to the game as a failure
      * and never as an empty inventory.
      *
-     * [appId] is null for calls that aren't about a game.
+     * [appId] is null for calls that aren't about a game. [repeated] calls are made again and again while the game runs, so
+     * they're only logged when something is different from the last time.
      */
-    private suspend fun ApplicationCall.steamCall(appId: Int?, block: suspend () -> Answer) {
+    private suspend fun ApplicationCall.steamCall(appId: Int?, repeated: Boolean = false, block: suspend () -> Answer) {
         val started = System.nanoTime()
         fun took() = (System.nanoTime() - started) / 1_000_000
         suspend fun fail(status: HttpStatusCode, message: String?) {
-            logCall(status, message ?: "failed", took())
+            logCall(status, message ?: "failed", took(), repeated)
             respondError(status, message)
         }
         if (appId != null && parameters["app"] != appId.toString()) return fail(HttpStatusCode.NotFound, "not the running game")
@@ -368,6 +404,8 @@ object SteamRelayServer {
             block()
         } catch (e: CancellationException) {
             throw e
+        } catch (e: NotThereException) {
+            return fail(HttpStatusCode.NotFound, e.message)
         } catch (e: NoSteamAnswerException) {
             Timber.tag(TAG).w("%s: %s", request.local.uri, e.message)
             return fail(HttpStatusCode.ServiceUnavailable, e.message)
@@ -379,13 +417,15 @@ object SteamRelayServer {
             Timber.tag(TAG).w(e, "%s failed", request.local.uri)
             return fail(HttpStatusCode.BadGateway, e.message)
         }
-        logCall(HttpStatusCode.OK, answer.summary, took())
-        respondJson(answer.json)
+        logCall(HttpStatusCode.OK, answer.summary, took(), repeated)
+        if (answer.image != null) respondBytes(answer.image, ContentType.Image.JPEG) else respondJson(answer.json)
     }
 
-    private fun ApplicationCall.logCall(status: HttpStatusCode, summary: String, tookMs: Long? = null) {
+    private fun ApplicationCall.logCall(status: HttpStatusCode, summary: String, tookMs: Long? = null, repeated: Boolean = false) {
         val time = tookMs?.let { " after $it ms" }.orEmpty()
-        attributes[LOG].line("${request.local.method.value} ${request.local.uri} -> ${status.value}$time, $summary")
+        val call = "${request.local.method.value} ${request.local.uri}"
+        val line = "$call -> ${status.value}$time, $summary"
+        if (repeated) attributes[LOG].lineIfNew(call, "${status.value} $summary", line) else attributes[LOG].line(line)
     }
 
     private suspend fun ApplicationCall.respondJson(json: String, status: HttpStatusCode = HttpStatusCode.OK) =
