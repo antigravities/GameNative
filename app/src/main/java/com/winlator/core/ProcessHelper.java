@@ -6,6 +6,7 @@ import android.util.Log;
 import com.winlator.core.envvars.EnvVarRedaction;
 
 import app.gamenative.BuildConfig;
+import app.gamenative.utils.ProcStatParser;
 
 import java.io.BufferedReader;
 import java.io.File;
@@ -455,17 +456,9 @@ public abstract class ProcessHelper {
         return pids;
     }
 
-    /** Whether [cmdline] (/proc/pid/cmdline) runs one of [names], on its own or as the first argument of a launcher like linker64. */
+    /** Whether [cmdline] (/proc/pid/cmdline) runs one of [names]: directly, or through linker64 or Wine's launcher. */
     static boolean runsProgram(String cmdline, List<String> names) {
-        String[] args = cmdline.split("\0");
-        for (int i = 0; i < Math.min(args.length, 2); i++) {
-            if (names.contains(fileName(args[i]))) return true;
-        }
-        return false;
-    }
-
-    private static String fileName(String path) {
-        return path.substring(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1);
+        return names.contains(ProcStatParser.INSTANCE.processName(cmdline, ""));
     }
 
     private static void createDebugThread(final InputStream inputStream) {
