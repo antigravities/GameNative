@@ -138,6 +138,7 @@ import app.gamenative.ui.screen.minimal.MinUiBootingSplash
 import app.gamenative.ui.screen.minimal.MinUiSteamConnection
 import app.gamenative.ui.screen.minimal.MinUiLoadingDialog
 import app.gamenative.ui.screen.minimal.MinUiMessageDialog
+import app.gamenative.ui.screen.minimal.MinimalArchive
 import app.gamenative.ui.screen.minimal.MinimalHome
 import app.gamenative.ui.screen.minimal.MinimalSettingsScreen
 import app.gamenative.ui.screen.PluviaScreen
@@ -2998,6 +2999,41 @@ fun preLaunchApp(
         ) {
             setLoadingDialogVisible(false)
             return@launch
+        }
+
+        // The library unarchives a game before it gets here, but launches from outside it (MCP, shortcuts) don't.
+        if (ContainerUtils.extractGameSourceFromContainerId(appId) == GameSource.STEAM && MinimalArchive.isArchived(context, gameId)) {
+            // Its saves only exist in Steam Cloud.
+            val canSync = !isOffline && SteamService.isConnected
+            val restored = canSync && try {
+                setLoadingMessage(context.getString(R.string.main_unarchiving))
+                setLoadingProgress(-1f)
+                MinimalArchive.restore(context, gameId)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.tag("preLaunchApp").e(e, "Could not unarchive $appId")
+                false
+            }
+            if (!restored) {
+                if (useTemporaryOverride) {
+                    IntentLaunchManager.restoreOriginalConfiguration(context, appId)
+                    IntentLaunchManager.clearTemporaryOverride(appId)
+                }
+                setLoadingDialogVisible(false)
+                setMessageDialogState(
+                    MessageDialogState(
+                        visible = true,
+                        type = DialogType.SYNC_FAIL,
+                        title = context.getString(R.string.main_archived_title),
+                        message = context.getString(
+                            if (canSync) R.string.main_unarchive_failed_message else R.string.main_archived_offline_message,
+                        ),
+                        dismissBtnText = context.getString(R.string.ok),
+                    ),
+                )
+                return@launch
+            }
         }
 
         // create container if it does not already exist

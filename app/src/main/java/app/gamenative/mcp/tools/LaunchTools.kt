@@ -104,7 +104,7 @@ fun Server.registerLaunchTools(context: Context) {
             "resolution or emulator (config), and WINEDEBUG channels. Once they work, save_launch_config " +
             "keeps them. Output is written to wine_debug.log (read_wine_log) unless captureLog is false. Returns immediately; poll " +
             "get_game_status. GameNative must be open in the foreground on the device and no game " +
-            "may be running.",
+            "may be running. An archived game is unarchived first, which needs internet and takes longer.",
         inputSchema = ToolSchema(
             properties = buildJsonObject {
                 prop("appId", "string", "Game app id, e.g. STEAM_123 (see list_installed_games).")
