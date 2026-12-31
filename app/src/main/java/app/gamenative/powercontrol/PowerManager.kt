@@ -60,7 +60,7 @@ object PowerManager {
     private const val AFFINITY_SETTLE_MS = 1500L
     private const val GAME_PIN_MAX_RETRIES = 10
     private const val GAME_PIN_RETRY_DELAY_MS = 1000L
-    private const val MIN_GAME_CLUSTER_CORES = 4
+    internal const val MIN_GAME_CLUSTER_CORES = 4
     private const val LOW_CAPACITY_RATIO = 0.6
     private const val DRIVER_WAIT_MS = 10_000L
 
@@ -229,6 +229,7 @@ object PowerManager {
 
         isGameStarted = true
         ensureMetricsCollector()
+        HelperThreadPlacement.start(placementClusters())
 
         if (gamescopeSession) {
             // The gamescope session may have connected before the profile was loaded.
@@ -392,6 +393,7 @@ object PowerManager {
         saveProfile()
         AdaptiveFpsCapController.stop()
         PerformanceMetricsCollector.stop()
+        HelperThreadPlacement.stop()
         externalMetricsDemand = false
         stopPowerControl()
         (driver as? PServerDriver)?.clearPowerCeilings()
@@ -418,6 +420,7 @@ object PowerManager {
         saveProfile()
         AdaptiveFpsCapController.pause()
         PerformanceMetricsCollector.pause()
+        HelperThreadPlacement.setPaused(true)
         stopPowerControl()
     }
 
@@ -426,6 +429,7 @@ object PowerManager {
      */
     fun resume() {
         if (!isGameStarted) return
+        HelperThreadPlacement.setPaused(false)
         if (isProfilePowerControlEnabled()) {
             driver.start()
             applyCurrentProfile()
