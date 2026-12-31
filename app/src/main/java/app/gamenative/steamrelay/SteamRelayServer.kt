@@ -15,6 +15,7 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
+import io.ktor.util.AttributeKey
 import java.security.MessageDigest
 import java.security.SecureRandom
 import kotlinx.coroutines.CancellationException
@@ -53,6 +54,11 @@ object SteamRelayServer {
         fun env(): Map<String, String> = mapOf("GBE_CLASSIC_HUB_URL" to url, "GBE_CLASSIC_HUB_KEY" to key)
     }
 
+    private val LOG = AttributeKey<SteamRelayLog>("SteamRelayLog")
+
+    /** What goes back to the emulator, and what the log says about it. */
+    private class Answer(val json: String, val summary: String)
+
     private class Running(val server: EmbeddedServer<*, *>, val inventory: SteamInventoryRelay, val tickets: SteamTicketRelay)
 
     private var running: Running? = null // guarded by this object's lock, which is never held while waiting
@@ -68,13 +74,14 @@ object SteamRelayServer {
         appId: Int,
         inventory: SteamInventoryRelay = SteamInventoryRelay(JavaSteamInventoryApi()),
         tickets: SteamTicketRelay = SteamTicketRelay(JavaSteamTicketApi()),
+        log: SteamRelayLog = SteamRelayLog(null),
         cancelled: () -> Boolean = { false },
     ): Session? {
         stop(unless = cancelled)
         if (cancelled()) return null
 
         val key = ByteArray(32).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
-        val server = embeddedServer(CIO, port = 0, host = HOST) { relayModule(appId, key, inventory, tickets) }
+        val server = embeddedServer(CIO, port = 0, host = HOST) { relayModule(appId, key, inventory, tickets, log) }
         val port = try {
             server.start(wait = false)
             runBlocking { withTimeout(5_000) { server.engine.resolvedConnectors().first().port } }
@@ -92,6 +99,8 @@ object SteamRelayServer {
             return null
         }
         Timber.tag(TAG).i("serving app %d on %s:%d", appId, HOST, port)
+        log.begin("Steam Relay for app $appId")
+        log.line("waiting for the game")
         return Session("http://$HOST:$port", key)
     }
 
@@ -119,16 +128,25 @@ object SteamRelayServer {
         ).start()
     }
 
-    internal fun Application.relayModule(appId: Int, key: String, inventory: SteamInventoryRelay, tickets: SteamTicketRelay) {
+    internal fun Application.relayModule(
+        appId: Int,
+        key: String,
+        inventory: SteamInventoryRelay,
+        tickets: SteamTicketRelay,
+        log: SteamRelayLog,
+    ) {
         intercept(ApplicationCallPipeline.Plugins) {
+            call.attributes.put(LOG, log)
             val given = call.request.headers[KEY_HEADER].orEmpty()
             if (!MessageDigest.isEqual(given.toByteArray(), key.toByteArray())) {
+                call.logCall(HttpStatusCode.Unauthorized, "bad key")
                 call.respondError(HttpStatusCode.Unauthorized, "bad key")
                 finish()
             }
         }
         routing {
             get("/api/capabilities") {
+                call.logCall(HttpStatusCode.OK, FEATURES.joinToString())
                 call.respondJson(buildJsonObject { putJsonArray("features") { FEATURES.forEach { add(it) } } }.toString())
             }
             route("/api/apps/{app}") {
@@ -139,23 +157,26 @@ object SteamRelayServer {
                 listOf("session-ticket", "webapi-ticket").forEach { kind ->
                     post("/$kind/{id}/cancel") {
                         call.steamCall(appId) {
-                            tickets.cancel(call.parameters["id"].orEmpty().toInt())
-                            "{}"
+                            val known = tickets.cancel(call.parameters["id"].orEmpty().toInt())
+                            Answer("{}", if (known) "cancelled" else "no such ticket")
                         }
                     }
                 }
                 post("/encrypted-ticket") {
                     call.steamCall(appId) {
-                        val answer = tickets.encrypted(appId, fromHex(call.receiveJson()["userData"]?.jsonPrimitive?.content.orEmpty()))
-                        buildJsonObject {
+                        val userData = fromHex(call.receiveJson()["userData"]?.jsonPrimitive?.content.orEmpty())
+                        val answer = tickets.encrypted(appId, userData)
+                        val ticket = answer.ticket ?: ByteArray(0)
+                        val json = buildJsonObject {
                             put("result", answer.result)
-                            put("ticket", toHex(answer.ticket ?: ByteArray(0)))
-                        }.toString()
+                            put("ticket", toHex(ticket))
+                        }
+                        Answer(json.toString(), "result ${answer.result}, ${ticket.size} bytes, for ${userData.size} bytes of game data")
                     }
                 }
             }
             route("/api/apps/{app}/inventory") {
-                get("/definitions") { call.steamCall(appId) { inventory.definitions(appId) } }
+                get("/definitions") { call.steamCall(appId) { inventory.definitions(appId).let { Answer(it, "${it.length} characters") } } }
                 get("/items") { call.inventoryCall(appId) { inventory.items(appId) } }
                 post("/drops/{generator}") {
                     call.inventoryCall(appId) { inventory.claimDrop(appId, call.parameters["generator"].orEmpty().toULong()) }
@@ -208,44 +229,58 @@ object SteamRelayServer {
 
     private suspend fun ApplicationCall.ticketCall(appId: Int, block: suspend () -> Pair<Int, ByteArray>) = steamCall(appId) {
         val (id, ticket) = block()
-        buildJsonObject {
+        val json = buildJsonObject {
             put("id", id)
             put("ticket", toHex(ticket))
-        }.toString()
+        }
+        Answer(json.toString(), "ticket $id, ${ticket.size} bytes")
     }
 
     private suspend fun ApplicationCall.inventoryCall(appId: Int, block: suspend () -> InventoryReply) = steamCall(appId) {
         val reply = block()
-        buildJsonObject {
+        val json = buildJsonObject {
             put("result", reply.result)
             put("items", reply.items)
             // strings, item ids don't fit in a JSON number
             putJsonArray("removed") { reply.removed.forEach { add(it.toString()) } }
-        }.toString()
+        }
+        Answer(json.toString(), "result ${reply.result}, ${reply.items.size} items, ${reply.removed.size} removed")
     }
 
     /**
      * 200 = Steam answered. Anything else means there is no answer, which the emulator reports to the game as a failure
      * and never as an empty inventory.
      */
-    private suspend fun ApplicationCall.steamCall(appId: Int, block: suspend () -> String) {
-        if (parameters["app"] != appId.toString()) return respondError(HttpStatusCode.NotFound, "not the running game")
-        val json = try {
+    private suspend fun ApplicationCall.steamCall(appId: Int, block: suspend () -> Answer) {
+        val started = System.nanoTime()
+        fun took() = (System.nanoTime() - started) / 1_000_000
+        suspend fun fail(status: HttpStatusCode, message: String?) {
+            logCall(status, message ?: "failed", took())
+            respondError(status, message)
+        }
+        if (parameters["app"] != appId.toString()) return fail(HttpStatusCode.NotFound, "not the running game")
+        val answer = try {
             block()
         } catch (e: CancellationException) {
             throw e
         } catch (e: NoSteamAnswerException) {
             Timber.tag(TAG).w("%s: %s", request.local.uri, e.message)
-            return respondError(HttpStatusCode.ServiceUnavailable, e.message)
+            return fail(HttpStatusCode.ServiceUnavailable, e.message)
         } catch (e: IllegalArgumentException) { // malformed request
-            return respondError(HttpStatusCode.BadRequest, e.message)
+            return fail(HttpStatusCode.BadRequest, e.message)
         } catch (e: NoSuchElementException) { // a field is missing
-            return respondError(HttpStatusCode.BadRequest, e.message)
+            return fail(HttpStatusCode.BadRequest, e.message)
         } catch (e: Exception) {
             Timber.tag(TAG).w(e, "%s failed", request.local.uri)
-            return respondError(HttpStatusCode.BadGateway, e.message)
+            return fail(HttpStatusCode.BadGateway, e.message)
         }
-        respondJson(json)
+        logCall(HttpStatusCode.OK, answer.summary, took())
+        respondJson(answer.json)
+    }
+
+    private fun ApplicationCall.logCall(status: HttpStatusCode, summary: String, tookMs: Long? = null) {
+        val time = tookMs?.let { " after $it ms" }.orEmpty()
+        attributes[LOG].line("${request.local.method.value} ${request.local.uri} -> ${status.value}$time, $summary")
     }
 
     private suspend fun ApplicationCall.respondJson(json: String, status: HttpStatusCode = HttpStatusCode.OK) =

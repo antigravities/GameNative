@@ -64,7 +64,7 @@ fun Server.registerLogTools(context: Context) {
         description = "Reads a Wine/Box64 log from the app's wine_logs folder, one page at a time " +
             "(tails by default). wine_debug.log is the last normal launch, and wine_debug.1.log to " +
             "wine_debug.4.log are the ones before it, newest first; the first line says which game it was " +
-            "and when it started. debug_run_<appId>.log is a debug run. See list_wine_logs. Logs only exist " +
+            "and when it started. debug_run_<appId>.log is a debug run. steam_relay.log has what the last game with Steam Relay on asked Steam for. See list_wine_logs. Logs only exist " +
             "for launch_game launches and when Wine or Box64 logging is enabled in Settings > Debug.",
         inputSchema = ToolSchema(
             properties = buildJsonObject {

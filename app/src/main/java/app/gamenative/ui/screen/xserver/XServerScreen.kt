@@ -88,6 +88,7 @@ import app.gamenative.runtime.requireWineRuntime
 import app.gamenative.optimize.OptimizeCards
 import app.gamenative.optimize.OptimizeController
 import app.gamenative.shadercache.FossilizeManager
+import app.gamenative.steamrelay.SteamRelayLog
 import app.gamenative.steamrelay.SteamRelayServer
 import app.gamenative.ui.screen.minimal.MinUiSteamDroppedToast
 import app.gamenative.ui.theme.ThemedAlertDialog
@@ -4830,7 +4831,13 @@ private fun setupXEnvironment(
         if (SteamRelayGate.usesRelay(container, gameSource) && container.isSteamRelayAccepted &&
             !bootToContainer && !testGraphics && !offline
         ) {
-            SteamRelayServer.start(ContainerUtils.extractGameIdFromContainerId(appId), cancelled = launchCancel::get)
+            // Kept with the Wine logs, when those are on.
+            val relayLog = context.getExternalFilesDir(null)?.takeIf { captureLogs }?.let { File(it, "wine_logs/steam_relay.log") }
+            SteamRelayServer.start(
+                ContainerUtils.extractGameIdFromContainerId(appId),
+                log = SteamRelayLog(relayLog),
+                cancelled = launchCancel::get,
+            )
                 ?.env()?.forEach { (name, value) -> envVars.put(name, value) }
         }
         if (!bootToContainer && !testGraphics) {
