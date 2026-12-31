@@ -1,0 +1,184 @@
+package app.gamenative.steamrelay
+
+import io.ktor.http.ContentType
+import io.ktor.http.HttpStatusCode
+import io.ktor.server.application.Application
+import io.ktor.server.application.ApplicationCall
+import io.ktor.server.application.ApplicationCallPipeline
+import io.ktor.server.application.call
+import io.ktor.server.cio.CIO
+import io.ktor.server.engine.EmbeddedServer
+import io.ktor.server.engine.embeddedServer
+import io.ktor.server.request.receiveText
+import io.ktor.server.response.respondText
+import io.ktor.server.routing.get
+import io.ktor.server.routing.post
+import io.ktor.server.routing.route
+import io.ktor.server.routing.routing
+import java.security.MessageDigest
+import java.security.SecureRandom
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import timber.log.Timber
+
+/**
+ * Lets the Steam emulator inside Wine make some Steam calls on the real account: our gbe_fork build sends them here,
+ * and [SteamInventoryRelay] asks Steam over the app's login.
+ *
+ * Runs only while a game that opted in is running, on 127.0.0.1, with a new key for every launch, and only answers for
+ * that game. The paths are the same as classic-steam-hub's, so the emulator doesn't need to know which one it talks to.
+ */
+object SteamRelayServer {
+    private const val TAG = "SteamRelay"
+    private const val HOST = "127.0.0.1"
+    private const val KEY_HEADER = "X-Hub-Key"
+
+    /** What this server can do. The emulator asks once and keeps its normal emulation for everything that isn't listed. */
+    private val FEATURES = listOf("inventory")
+
+    /** What the emulator needs to find the server. */
+    data class Session(val url: String, val key: String) {
+        fun env(): Map<String, String> = mapOf("GBE_CLASSIC_HUB_URL" to url, "GBE_CLASSIC_HUB_KEY" to key)
+    }
+
+    private var engine: EmbeddedServer<*, *>? = null
+
+    /** Starts the server for one game, replacing an earlier one. Null if it couldn't start; the game then runs without it. */
+    @Synchronized
+    fun start(appId: Int, relay: SteamInventoryRelay = SteamInventoryRelay(JavaSteamInventoryApi())): Session? {
+        stop()
+        val key = ByteArray(32).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
+        val server = embeddedServer(CIO, port = 0, host = HOST) { relayModule(appId, key, relay) }
+        return try {
+            server.start(wait = false)
+            val port = runBlocking { withTimeout(5_000) { server.engine.resolvedConnectors().first().port } }
+            engine = server
+            Timber.tag(TAG).i("serving app %d on %s:%d", appId, HOST, port)
+            Session("http://$HOST:$port", key)
+        } catch (e: Exception) {
+            Timber.tag(TAG).e(e, "could not start")
+            stopInBackground(server)
+            null
+        }
+    }
+
+    @Synchronized
+    fun stop() {
+        engine?.let { stopInBackground(it) }
+        engine = null
+    }
+
+    // Stopping waits for open calls, and exiting a game happens on the main thread.
+    private fun stopInBackground(server: EmbeddedServer<*, *>) {
+        Thread({ runCatching { server.stop(500, 2_000) } }, "steam-relay-stop").start()
+    }
+
+    internal fun Application.relayModule(appId: Int, key: String, relay: SteamInventoryRelay) {
+        intercept(ApplicationCallPipeline.Plugins) {
+            val given = call.request.headers[KEY_HEADER].orEmpty()
+            if (!MessageDigest.isEqual(given.toByteArray(), key.toByteArray())) {
+                call.respondError(HttpStatusCode.Unauthorized, "bad key")
+                finish()
+            }
+        }
+        routing {
+            get("/api/capabilities") {
+                call.respondJson(buildJsonObject { putJsonArray("features") { FEATURES.forEach { add(it) } } }.toString())
+            }
+            route("/api/apps/{app}/inventory") {
+                get("/definitions") { call.steamCall(appId) { relay.definitions(appId) } }
+                get("/items") { call.inventoryCall(appId) { relay.items(appId) } }
+                post("/drops/{generator}") {
+                    call.inventoryCall(appId) { relay.claimDrop(appId, call.parameters["generator"].orEmpty().toULong()) }
+                }
+                post("/exchange") {
+                    call.inventoryCall(appId) {
+                        val body = call.receiveJson()
+                        // Steam makes one item per exchange
+                        val output = body.getValue("generate").jsonArray.single().jsonObject
+                        require(output.quantity() == 1) { "one item per exchange" }
+                        val materials = body.getValue("destroy").jsonArray.map { it.jsonObject.itemUse("itemId") }
+                        require(materials.isNotEmpty()) { "nothing to exchange" }
+                        relay.exchange(appId, output.id("itemDef"), materials)
+                    }
+                }
+                post("/consume") { call.inventoryCall(appId) { relay.consume(appId, call.receiveJson().itemUse("itemId")) } }
+                post("/transfer") {
+                    call.inventoryCall(appId) {
+                        val body = call.receiveJson()
+                        val dest = body["dest"]?.takeIf { it !is JsonNull }?.jsonPrimitive?.content?.toULong()
+                        relay.transfer(appId, body.itemUse("source"), dest)
+                    }
+                }
+                post("/promo") {
+                    call.inventoryCall(appId) {
+                        relay.promo(appId, call.receiveJson().getValue("itemDefs").jsonArray.map { it.jsonPrimitive.content.toULong() })
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun ApplicationCall.receiveJson(): JsonObject = Json.parseToJsonElement(receiveText()).jsonObject
+
+    private fun JsonObject.id(name: String): ULong = getValue(name).jsonPrimitive.content.toULong()
+
+    private fun JsonObject.quantity(): Int = getValue("quantity").jsonPrimitive.content.toInt()
+
+    private fun JsonObject.itemUse(idName: String): ItemUse {
+        require(quantity() > 0) { "quantity must be positive" }
+        return ItemUse(id(idName), quantity())
+    }
+
+    private suspend fun ApplicationCall.inventoryCall(appId: Int, block: suspend () -> InventoryReply) = steamCall(appId) {
+        val reply = block()
+        buildJsonObject {
+            put("result", reply.result)
+            put("items", reply.items)
+            // strings, item ids don't fit in a JSON number
+            putJsonArray("removed") { reply.removed.forEach { add(it.toString()) } }
+        }.toString()
+    }
+
+    /**
+     * 200 = Steam answered. Anything else means there is no answer, which the emulator reports to the game as a failure
+     * and never as an empty inventory.
+     */
+    private suspend fun ApplicationCall.steamCall(appId: Int, block: suspend () -> String) {
+        if (parameters["app"] != appId.toString()) return respondError(HttpStatusCode.NotFound, "not the running game")
+        val json = try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: NoSteamAnswerException) {
+            Timber.tag(TAG).w("%s: %s", request.local.uri, e.message)
+            return respondError(HttpStatusCode.ServiceUnavailable, e.message)
+        } catch (e: IllegalArgumentException) { // malformed request
+            return respondError(HttpStatusCode.BadRequest, e.message)
+        } catch (e: NoSuchElementException) { // a field is missing
+            return respondError(HttpStatusCode.BadRequest, e.message)
+        } catch (e: Exception) {
+            Timber.tag(TAG).w(e, "%s failed", request.local.uri)
+            return respondError(HttpStatusCode.BadGateway, e.message)
+        }
+        respondJson(json)
+    }
+
+    private suspend fun ApplicationCall.respondJson(json: String, status: HttpStatusCode = HttpStatusCode.OK) =
+        respondText(json, ContentType.Application.Json, status)
+
+    private suspend fun ApplicationCall.respondError(status: HttpStatusCode, message: String?) =
+        respondJson(buildJsonObject { put("error", JsonPrimitive(message ?: "failed")) }.toString(), status)
+}
