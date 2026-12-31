@@ -127,6 +127,7 @@ import app.gamenative.launch.AnticheatGate
 import app.gamenative.launch.BaseGameGate
 import app.gamenative.launch.LaunchReadiness
 import app.gamenative.launch.SteamAgreementGate
+import app.gamenative.launch.SteamRelayGate
 import app.gamenative.ui.enums.DialogType
 import app.gamenative.ui.enums.Orientation
 import app.gamenative.ui.model.FirstGameFollowUp
@@ -1773,6 +1774,7 @@ fun PluviaMain(
             SteamAgreementGate.Prompt()
             BaseGameGate.Prompt()
             AnticheatGate.Prompt()
+            SteamRelayGate.Prompt()
 
             val scope = rememberCoroutineScope()
             var containerConfigForDialog by remember(openContainerConfigForAppId) { mutableStateOf<ContainerData?>(null) }
@@ -3137,7 +3139,12 @@ fun preLaunchApp(
         // set up Ubuntu file system — download required files and install
         SplitCompat.install(context)
 
-        if (!bootToContainer && !AnticheatGate.confirm(context, container, gameSource, useTemporaryOverride, setLoadingDialogVisible)) {
+        if (!bootToContainer &&
+            (
+                !AnticheatGate.confirm(context, container, gameSource, useTemporaryOverride, setLoadingDialogVisible) ||
+                    !SteamRelayGate.confirm(context, container, gameSource, isOffline, useTemporaryOverride, setLoadingDialogVisible)
+                )
+        ) {
             if (useTemporaryOverride) {
                 IntentLaunchManager.restoreOriginalConfiguration(context, appId)
                 IntentLaunchManager.clearTemporaryOverride(appId)
