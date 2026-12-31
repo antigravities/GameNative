@@ -1,7 +1,15 @@
 package app.gamenative.steamrelay
 
+import com.winlator.core.envvars.EnvVarRedaction
+import com.winlator.core.envvars.EnvVars
 import java.net.HttpURLConnection
 import java.net.URL
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
@@ -10,6 +18,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -22,19 +31,21 @@ class SteamRelayServerTest {
         val sent = mutableListOf<String>()
         var loseAnswers = false
         var ignoreChanges = false
+        var loseItemsElsewhere = false
+        var blockDrops: CompletableDeferred<Unit>? = null
         var itemJson: String? = null
         var itemsFail = false
 
         private fun json() = stacks.entries.joinToString(",", "[", "]") { """{"itemid":"${it.key}","itemdefid":"100","quantity":${it.value}}""" }
 
-        private fun use(what: String, items: List<ItemUse>, made: ULong? = null): SteamInventoryAnswer {
+        private fun use(what: String, items: List<ItemUse>, made: ULong? = null, quantity: Int = 1): SteamInventoryAnswer {
             sent += what
             if (!ignoreChanges) {
                 items.forEach { u -> stacks[u.itemId] = stacks.getValue(u.itemId) - u.quantity }
                 stacks.values.removeAll { it <= 0 }
-                made?.let { stacks[it] = 1 }
+                if (made != null && !loseItemsElsewhere) stacks[made] = (stacks[made] ?: 0) + quantity
             }
-            if (loseAnswers || ignoreChanges) throw NoSteamAnswerException("lost")
+            if (loseAnswers || ignoreChanges || loseItemsElsewhere) throw NoSteamAnswerException("lost")
             return SteamInventoryAnswer(1, """[{"itemid":"$made","itemdefid":"200","quantity":1}]""", items.map { it.itemId })
         }
 
@@ -42,11 +53,15 @@ class SteamRelayServerTest {
             if (itemsFail) throw NoSteamAnswerException("offline")
             return SteamInventoryAnswer(1, if (itemJson == "none") null else json())
         }
-        override suspend fun consumePlaytime(appId: Int, generator: ULong) = SteamInventoryAnswer(1, "[]").also { sent += "drop $generator" }
+        override suspend fun consumePlaytime(appId: Int, generator: ULong): SteamInventoryAnswer {
+            sent += "drop $generator"
+            blockDrops?.await()
+            return SteamInventoryAnswer(1, "[]")
+        }
         override suspend fun exchange(appId: Int, outputDef: ULong, materials: List<ItemUse>) = use("exchange $outputDef", materials, 99uL)
         override suspend fun consume(appId: Int, item: ItemUse) = use("consume", listOf(item))
-        override suspend fun split(appId: Int, source: ItemUse) = use("split", listOf(source), 98uL)
-        override suspend fun combine(appId: Int, source: ItemUse, dest: ULong) = use("combine $dest", listOf(source))
+        override suspend fun split(appId: Int, source: ItemUse) = use("split", listOf(source), 98uL, source.quantity)
+        override suspend fun combine(appId: Int, source: ItemUse, dest: ULong) = use("combine $dest", listOf(source), dest, source.quantity)
         override suspend fun addPromo(appId: Int, defs: List<ULong>) = SteamInventoryAnswer(1, "[]").also { sent += "promo $defs" }
         override suspend fun eligiblePromos(appId: Int) = Result.success(listOf(5uL))
         override suspend fun definitions(appId: Int) = """[{"itemdefid":"100","name":"Shard"}]"""
@@ -154,6 +169,50 @@ class SteamRelayServerTest {
         assertEquals(listOf("99"), reply.itemIds())
         assertEquals(listOf("$SHARDS"), reply.removed())
         assertEquals(listOf("exchange 200"), steam.sent)
+    }
+
+    @Test
+    fun `lost answers to transfers are looked up too`() {
+        steam.loseAnswers = true
+        assertEquals(1, json(request("$INVENTORY/transfer", """{"source":"$SHARDS","quantity":2}""")).result())
+        assertEquals(1, json(request("$INVENTORY/transfer", """{"source":"$SHARDS","quantity":1,"dest":"98"}""")).result())
+        assertEquals(3, steam.stacks[98uL])
+        assertEquals(listOf("split", "combine 98"), steam.sent)
+    }
+
+    @Test
+    fun `materials that are gone without a new item don't count as an exchange`() {
+        steam.loseItemsElsewhere = true
+        val reply = json(request("$INVENTORY/exchange", exchange))
+        assertEquals(SteamInventoryRelay.TIMEOUT, reply.result())
+        assertTrue(reply.itemIds().isEmpty())
+    }
+
+    @Test
+    fun `a change that is still waiting when the game exits never happens`() = runBlocking {
+        val relay = SteamInventoryRelay(steam, checkDelayMs = 1)
+        val block = CompletableDeferred<Unit>().also { steam.blockDrops = it }
+        val sent = launch(Dispatchers.Default) { relay.claimDrop(APP, 1uL) }
+        while (steam.sent.isEmpty()) delay(1)
+        val waiting = launch(Dispatchers.Default) { relay.exchange(APP, 200uL, listOf(ItemUse(SHARDS, 3))) }
+        delay(50)
+        waiting.cancel()
+        sent.cancel() // this one was sent, so it runs to the end
+        block.complete(Unit)
+        joinAll(sent, waiting)
+        assertEquals(listOf("drop 1"), steam.sent)
+        assertEquals(3, steam.stacks[SHARDS])
+    }
+
+    @Test
+    fun `a launch that was cancelled doesn't start or replace a server`() {
+        assertNull(SteamRelayServer.start(480, SteamInventoryRelay(steam), cancelled = { true }))
+        assertEquals(200, request("/api/capabilities").first)
+    }
+
+    @Test
+    fun `the key is kept out of the logs`() {
+        assertTrue(session.key !in EnvVarRedaction.redact(EnvVars().apply { session.env().forEach { (name, value) -> put(name, value) } }))
     }
 
     @Test
