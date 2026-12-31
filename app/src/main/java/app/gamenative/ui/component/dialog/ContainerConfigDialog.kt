@@ -1805,6 +1805,7 @@ fun ContainerConfigDialog(
                                                 isHtml5 = isHtml5Variant,
                                                 isSteamGame = html5?.appId?.let { ContainerUtils.extractGameSourceFromContainerId(it) == GameSource.STEAM } == true,
                                                 isEpicGame = html5?.appId?.let { ContainerUtils.extractGameSourceFromContainerId(it) == GameSource.EPIC } == true,
+                                                default = default,
                                             )
                                         }
                                         if (selectedTab == 1) GraphicsTabContent(state, default, isHtml5Variant)
