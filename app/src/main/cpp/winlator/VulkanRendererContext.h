@@ -356,6 +356,7 @@ private:
     VkPipelineLayout      pipeLayout  = VK_NULL_HANDLE;
 
     VkPipeline            pipeline    = VK_NULL_HANDLE;
+    VkPipeline            copyPipeline = VK_NULL_HANDLE; // window_copy.frag, for opaque windows while hasPictureChanges() is false
 
     VkCommandPool                cmdPool = VK_NULL_HANDLE;
     std::vector<VkCommandBuffer> cmdBufs;
@@ -412,7 +413,8 @@ private:
     void createSwapchain();
     void createRenderPass();
     void createDSLayout();
-    void createPipeline(bool blend, VkPipeline& out);
+    void createPipeline(bool blend, const uint32_t* fragCode, size_t fragSize, VkPipeline& out);
+    bool hasPictureChanges() const;
     void createFramebuffers();
     void createCmdPool();
     void createSampler();
