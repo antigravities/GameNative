@@ -18,6 +18,7 @@ import app.gamenative.service.callback.GameInviteCallback
 import app.gamenative.service.cloud.CloseSyncTracker
 import app.gamenative.service.cloud.PendingSaveUploads
 import app.gamenative.service.handler.GameInviteHandler
+import app.gamenative.service.handler.LeaderboardHandler
 import androidx.room.withTransaction
 import app.gamenative.BuildConfig
 import app.gamenative.NetworkMonitor
@@ -4742,6 +4743,7 @@ class SteamService : Service(), IChallengeUrlChanged {
                 removeHandler(SteamScreenshots::class.java)
                 // JavaSteam has the protobuf for game invites but no handler for them.
                 addHandler(GameInviteHandler())
+                addHandler(LeaderboardHandler())
             }
 
             // create the callback manager which will route callbacks to function calls

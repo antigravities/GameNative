@@ -1,5 +1,6 @@
 package app.gamenative.steamrelay
 
+import app.gamenative.service.handler.LeaderboardHandler
 import com.winlator.core.envvars.EnvVarRedaction
 import com.winlator.core.envvars.EnvVars
 import java.net.HttpURLConnection
@@ -90,14 +91,40 @@ class SteamRelayServerTest {
         }
     }
 
+    private class FakeLeaderboards : SteamLeaderboardApi {
+        val log = mutableListOf<String>()
+        val names = java.util.concurrent.ConcurrentHashMap<Long, String>()
+
+        override fun me() = ME
+        override suspend fun find(appId: Int, name: String, create: Boolean, sortMethod: Int, displayType: Int): LeaderboardInfo {
+            log += "find $name $create"
+            return if (name == "none") LeaderboardInfo(0, 0, sortMethod, displayType) else LeaderboardInfo(77, 1000, 2, 1)
+        }
+        override suspend fun entries(appId: Int, leaderboardId: Int, request: Int, start: Int, end: Int, users: List<Long>): LeaderboardRows {
+            log += "entries $leaderboardId $request $start $end $users"
+            return LeaderboardRows(1000, listOf(LeaderboardRow(ME, 1, 50, listOf(1, -2)), LeaderboardRow(STRANGER, 2, 40, emptyList())))
+        }
+        override suspend fun setScore(appId: Int, leaderboardId: Int, method: Int, score: Int, details: List<Int>): ScoreAnswer {
+            log += "score $leaderboardId $method $score $details"
+            return ScoreAnswer(true, true, 3, 9, 1001)
+        }
+        override fun requestNames(steamIds: List<Long>) {
+            log += "names $steamIds"
+            steamIds.filter { it != SILENT }.forEach { names[it] = "player ${it % 100}" }
+        }
+        override fun name(steamId: Long) = names[steamId]
+    }
+
     private val steam = FakeSteam()
+    private val boards = FakeLeaderboards()
     private val tickets = FakeTickets()
     private val logFile = java.io.File.createTempFile("steam_relay", ".log")
     private lateinit var session: SteamRelayServer.Session
 
     @Before
     fun start() {
-        session = SteamRelayServer.start(APP, SteamInventoryRelay(steam, checkDelayMs = 1), SteamTicketRelay(tickets, limitRetryMs = 1, limitRetries = 2), SteamRelayLog(logFile))!!
+        session = SteamRelayServer.start(APP, SteamInventoryRelay(steam, checkDelayMs = 1), SteamTicketRelay(tickets, limitRetryMs = 1, limitRetries = 2),
+            SteamLeaderboardRelay(boards, nameWaitMs = 200), SteamRelayLog(logFile))!!
     }
 
     @After
@@ -163,7 +190,7 @@ class SteamRelayServerTest {
     @Test
     fun `says what it does`() {
         assertEquals(
-            listOf("inventory", "session-tickets", "webapi-tickets", "encrypted-tickets"),
+            listOf("inventory", "session-tickets", "webapi-tickets", "encrypted-tickets", "leaderboards", "personas"),
             json(request("/api/capabilities")).getValue("features").jsonArray.map { it.jsonPrimitive.content },
         )
     }
@@ -213,6 +240,60 @@ class SteamRelayServerTest {
         assertEquals(25, refused.result())
         assertEquals("", refused.text("ticket"))
         assertEquals(400, request("$TICKETS/encrypted-ticket", """{"userData":"0x"}""").first)
+    }
+
+    @Test
+    fun `leaderboards are found by name`() {
+        val found = json(request("$TICKETS/leaderboards/find", """{"name":"Daily","create":true,"sortMethod":2,"displayType":1}"""))
+        assertEquals("true 77 1000", listOf("found", "id", "entryCount").joinToString(" ") { found.text(it) })
+        val missing = json(request("$TICKETS/leaderboards/find", """{"name":"none","create":false}"""))
+        assertEquals("false", missing.text("found"))
+        assertEquals(listOf("find Daily true", "find none false"), boards.log)
+        assertEquals(400, request("$TICKETS/leaderboards/find", "{}").first)
+        assertEquals(404, request("/api/apps/480/leaderboards/find", """{"name":"Daily"}""").first)
+    }
+
+    @Test
+    fun `leaderboard rows come with names, and say which one is ours`() {
+        val reply = json(request("$TICKETS/leaderboards/77/entries", """{"request":0,"start":1,"end":10}"""))
+        val rows = reply.getValue("entries").jsonArray.map { it.jsonObject }
+        assertEquals(listOf("true", "false"), rows.map { it.text("isMe") })
+        assertEquals("$STRANGER", rows[1].text("steamId"))
+        assertEquals(listOf("player 13", "player 14"), rows.map { it.text("name") })
+        assertEquals("[1,-2]", rows[0].getValue("details").toString())
+        assertEquals("entries 77 0 1 10 []", boards.log.first())
+    }
+
+    @Test
+    fun `me stands for the real account when asking for certain users`() {
+        json(request("$TICKETS/leaderboards/77/entries", """{"request":3,"start":0,"end":0,"users":[$STRANGER],"me":true}"""))
+        assertEquals("entries 77 3 0 0 [$ME, $STRANGER]", boards.log.first())
+    }
+
+    @Test
+    fun `scores are uploaded`() {
+        val reply = json(request("$TICKETS/leaderboards/77/score", """{"method":1,"score":-5,"details":[7,8]}"""))
+        assertEquals("true true 3 9 1001", listOf("success", "scoreChanged", "rankNew", "rankPrevious", "entryCount").joinToString(" ") { reply.text(it) })
+        assertEquals(listOf("score 77 1 -5 [7, 8]"), boards.log)
+        assertEquals(400, request("$TICKETS/leaderboards/77/score", """{"method":1}""").first)
+    }
+
+    @Test
+    fun `names that don't arrive are left out, and known ones aren't asked for again`() {
+        val body = """{"ids":[$STRANGER,$SILENT,0]}"""
+        repeat(2) {
+            val (status, text) = request("/api/personas", body)
+            assertEquals(200, status)
+            assertEquals("""[{"steamId":$STRANGER,"name":"player 14"}]""", text)
+        }
+        assertEquals(listOf("names [$STRANGER, $SILENT]", "names [$SILENT]"), boards.log)
+    }
+
+    @Test
+    fun `score details survive the trip`() {
+        val details = listOf(1, -2, Int.MAX_VALUE)
+        assertEquals(details, LeaderboardHandler.unpackDetails(LeaderboardHandler.packDetails(details)))
+        assertTrue(LeaderboardHandler.unpackDetails(LeaderboardHandler.packDetails(emptyList())).isEmpty())
     }
 
     @Test
@@ -369,6 +450,9 @@ class SteamRelayServerTest {
 
     private companion object {
         const val APP = 4828800
+        const val ME = 76561198000000013L
+        const val STRANGER = 76561198000000014L
+        const val SILENT = 76561198000000015L
         const val TICKETS = "/api/apps/$APP"
         const val INVENTORY = "/api/apps/$APP/inventory"
         const val SHARDS = 282202064293950690uL
