@@ -21,6 +21,7 @@ class ProcessHelperFindPidsTest {
     @Test
     fun `ignores other programs that only mention one`() {
         assertFalse(ProcessHelper.runsProgram("A:\\Game.exe\u0000-log\u0000winedevice.exe\u0000", names))
+        assertFalse(ProcessHelper.runsProgram("/system/bin/cat\u0000/data/app/lib/arm64/libpulseaudio.so\u0000", names))
         assertFalse(ProcessHelper.runsProgram("app.gamenative", names))
         assertFalse(ProcessHelper.runsProgram("", names))
         assertFalse(ProcessHelper.runsProgram("\u0000", names))

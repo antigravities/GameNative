@@ -60,7 +60,10 @@ public class PulseAudioComponent extends EnvironmentComponent {
 
     private final ExecutorService singleThreadExecutor = Executors.newSingleThreadExecutor();
 
-    /** The server this component started. Only used on the executor's thread. */
+    /** Held while a server is started or ended: each session has its own executor, and two sessions can overlap. */
+    private static final Object serverLock = new Object();
+
+    /** The server this component started. Guarded by serverLock. */
     private List<Integer> serverPids = Collections.emptyList();
 
     public PulseAudioComponent(UnixSocketConfig socketConfig, boolean lowLatency, boolean enableAudioInput, boolean enableAudioOutput) {
@@ -119,10 +122,12 @@ public class PulseAudioComponent extends EnvironmentComponent {
     public void start() {
         execute("start", () -> {
             Timber.tag("PulseAudioComponent").d("Starting...");
-            // Also ends servers an earlier session left behind.
-            kill(findServers());
-            startPulseAudio();
-            serverPids = findServers();
+            synchronized (serverLock) {
+                // Also ends servers an earlier session left behind.
+                kill(findServers());
+                startPulseAudio();
+                serverPids = findServers();
+            }
             isPaused.set(false);
         });
     }
@@ -131,11 +136,13 @@ public class PulseAudioComponent extends EnvironmentComponent {
     public void stop() {
         execute("stop", () -> {
             Timber.tag("PulseAudioComponent").d("Stopping...");
-            // Only this session's server: a new session may have started its own by now.
-            List<Integer> running = findServers();
-            running.retainAll(serverPids);
-            kill(running);
-            serverPids = Collections.emptyList();
+            synchronized (serverLock) {
+                // Only this session's server: a new session may have started one by now.
+                List<Integer> running = findServers();
+                running.retainAll(serverPids);
+                kill(running);
+                serverPids = Collections.emptyList();
+            }
             isPaused.set(false);
             Timber.tag("PulseAudioComponent").d("Stopped PulseAudio server");
         });
