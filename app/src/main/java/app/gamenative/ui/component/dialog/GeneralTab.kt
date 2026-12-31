@@ -65,6 +65,7 @@ fun GeneralTabContent(
     isHtml5: Boolean = false,
     isSteamGame: Boolean = false,
     isEpicGame: Boolean = false,
+    default: Boolean = false,
 ) {
     val wineOnlyEnabled = !isHtml5
     val config = state.config.value
@@ -460,13 +461,16 @@ fun GeneralTabContent(
             state = config.steamOfflineMode,
             onCheckedChange = { state.config.value = config.copy(steamOfflineMode = it) },
         )
-        SettingsSwitch(
-            colors = settingsTileColorsAlt(),
-            title = { Text(text = stringResource(R.string.steam_relay)) },
-            subtitle = { Text(text = stringResource(R.string.steam_relay_description)) },
-            state = config.steamRelay,
-            onCheckedChange = { state.config.value = config.copy(steamRelay = it) },
-        )
+        // Per game, not part of the defaults for new containers.
+        if (!default) {
+            SettingsSwitch(
+                colors = settingsTileColorsAlt(),
+                title = { Text(text = stringResource(R.string.steam_relay)) },
+                subtitle = { Text(text = stringResource(R.string.steam_relay_description)) },
+                state = config.steamRelay,
+                onCheckedChange = { state.config.value = config.copy(steamRelay = it) },
+            )
+        }
         SettingsSwitch(
             colors = settingsTileColorsAlt(),
             title = { Text(text = stringResource(R.string.epic_offline_mode)) },
