@@ -1,6 +1,7 @@
 package app.gamenative.powercontrol
 
 import app.gamenative.powercontrol.PowerManager.CoreCluster
+import com.winlator.core.ProcessHelper
 import timber.log.Timber
 import java.io.File
 
@@ -113,15 +114,8 @@ internal object HelperThreadPlacement {
     private fun helperProcessThreads(): List<Int> {
         // Power control gives the audio server cores of its own.
         val names = if (PowerManager.isProfilePowerControlEnabled()) listOf(WINE_PROCESS) else listOf(WINE_PROCESS, AUDIO_PROCESS)
-        return File("/proc").list().orEmpty().filter { it.toIntOrNull() != null }.flatMap { pid ->
-            val command = runCatching { File("/proc/$pid/cmdline").readText() }.getOrDefault("")
-            if (isProcess(command, names)) threadsOf(pid) else emptyList()
-        }
+        return ProcessHelper.findPids(names).flatMap { threadsOf(it.toString()) }
     }
-
-    /** Whether [command] (/proc/pid/cmdline) runs one of [names], on its own or through linker64 as the first argument. */
-    fun isProcess(command: String, names: List<String>): Boolean =
-        command.split('\u0000').take(2).any { arg -> arg.substringAfterLast('/').substringAfterLast('\\') in names }
 
     private fun threadsOf(pid: String, wanted: (String) -> Boolean = { true }): List<Int> =
         File("/proc/$pid/task").list().orEmpty().filter { tid ->

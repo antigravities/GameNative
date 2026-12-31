@@ -16,6 +16,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.lang.reflect.Field;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -435,6 +436,36 @@ public abstract class ProcessHelper {
         }
 
         return processes;
+    }
+
+    /**
+     * Pids of this app's processes that run one of [names], from their command lines. listSubProcesses() can't find
+     * programs started through linker64: their name there is "linker64".
+     */
+    public static List<Integer> findPids(List<String> names) {
+        List<Integer> pids = new ArrayList<>();
+        String[] entries = new File("/proc").list();
+        if (entries == null) return pids;
+        for (String entry : entries) {
+            if (!entry.matches("[0-9]+")) continue;
+            // Null for other apps' processes and for one that just ended.
+            byte[] cmdline = FileUtils.read(new File("/proc/" + entry + "/cmdline"));
+            if (cmdline != null && runsProgram(new String(cmdline, StandardCharsets.UTF_8), names)) pids.add(Integer.parseInt(entry));
+        }
+        return pids;
+    }
+
+    /** Whether [cmdline] (/proc/pid/cmdline) runs one of [names], on its own or as the first argument of a launcher like linker64. */
+    static boolean runsProgram(String cmdline, List<String> names) {
+        String[] args = cmdline.split("\0");
+        for (int i = 0; i < Math.min(args.length, 2); i++) {
+            if (names.contains(fileName(args[i]))) return true;
+        }
+        return false;
+    }
+
+    private static String fileName(String path) {
+        return path.substring(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1);
     }
 
     private static void createDebugThread(final InputStream inputStream) {
