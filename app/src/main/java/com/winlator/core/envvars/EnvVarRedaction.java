@@ -17,7 +17,8 @@ public final class EnvVarRedaction {
         "SteamUser",
         "SteamAppUser",
         "STEAMID",
-        "AMAZON_GAMES_FUEL_ENTITLEMENT_ID"
+        "AMAZON_GAMES_FUEL_ENTITLEMENT_ID",
+        "GBE_CLASSIC_HUB_KEY"
     ));
 
     private EnvVarRedaction() {}
