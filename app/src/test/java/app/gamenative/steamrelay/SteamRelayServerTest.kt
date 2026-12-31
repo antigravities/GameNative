@@ -92,15 +92,34 @@ class SteamRelayServerTest {
 
     private val steam = FakeSteam()
     private val tickets = FakeTickets()
+    private val logFile = java.io.File.createTempFile("steam_relay", ".log")
     private lateinit var session: SteamRelayServer.Session
 
     @Before
     fun start() {
-        session = SteamRelayServer.start(APP, SteamInventoryRelay(steam, checkDelayMs = 1), SteamTicketRelay(tickets, limitRetryMs = 1, limitRetries = 2))!!
+        session = SteamRelayServer.start(APP, SteamInventoryRelay(steam, checkDelayMs = 1), SteamTicketRelay(tickets, limitRetryMs = 1, limitRetries = 2), SteamRelayLog(logFile))!!
     }
 
     @After
-    fun stop() = SteamRelayServer.stop()
+    fun stop() {
+        SteamRelayServer.stop()
+        logFile.delete()
+    }
+
+    @Test
+    fun `the log has the calls but no tickets or keys`() {
+        request("/api/capabilities", key = "nope")
+        request("$TICKETS/encrypted-ticket", """{"userData":"01FE"}""")
+        request("$TICKETS/session-ticket", "{}")
+        tickets.fail = true
+        request("$TICKETS/session-ticket", "{}")
+        val log = logFile.readText()
+        assertTrue(log, "GET /api/capabilities -> 401, bad key" in log)
+        assertTrue(log, Regex("POST $TICKETS/encrypted-ticket -> 200 after \\d+ ms, result 1, 3 bytes, for 2 bytes of game data").containsMatchIn(log))
+        assertTrue(log, "ticket 1, 3 bytes" in log)
+        assertTrue(log, "offline" in log)
+        listOf(session.key, "nope", "1400ff", "0801fe").forEach { assertTrue(log, it !in log) }
+    }
 
     private fun request(path: String, body: String? = null, key: String = session.key): Pair<Int, String> {
         val connection = URL(session.url + path).openConnection() as HttpURLConnection
