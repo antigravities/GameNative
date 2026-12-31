@@ -2,7 +2,9 @@ package app.gamenative.ui.screen.minimal
 
 import android.content.Context
 import android.text.format.Formatter
+import androidx.room.withTransaction
 import app.gamenative.data.GameSource
+import app.gamenative.db.PluviaDatabase
 import app.gamenative.enums.PathType
 import app.gamenative.enums.SyncResult
 import app.gamenative.service.SteamService
@@ -15,6 +17,10 @@ import com.winlator.container.ContainerOverlay
 import com.winlator.contents.ContentsManager
 import com.winlator.core.FileUtils
 import com.winlator.xenvironment.ImageFs
+import dagger.hilt.EntryPoint
+import dagger.hilt.InstallIn
+import dagger.hilt.android.EntryPointAccessors
+import dagger.hilt.components.SingletonComponent
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -77,10 +83,16 @@ sealed interface ArchiveResult {
  * An archived container has a marker file next to its config (and normally no prefix). The
  * marker, not the missing prefix, is what counts: something that writes into the container
  * before the next launch (e.g. applying a config that installs DLLs) can recreate parts of
- * .wine, and a launch must still rebuild it. [restore] rebuilds the prefix the same way a new
- * container gets one.
+ * .wine, and a launch must still rebuild it (preLaunchApp does, however the game is started).
+ * [restore] rebuilds the prefix the same way a new container gets one.
  */
 object MinimalArchive {
+    @EntryPoint
+    @InstallIn(SingletonComponent::class)
+    interface ArchiveEntryPoint {
+        fun database(): PluviaDatabase
+    }
+
     private const val WINE_DIR = ".wine"
     private const val CONFIG_FILE = ".container"
     private const val USER_HIVE = "user.reg"
@@ -145,7 +157,7 @@ object MinimalArchive {
         if (MinimalArchiveLock.isLocked(gameId)) return@withContext ArchiveResult.Skipped("locked")
         val steamId = SteamService.userSteamId
         if (!SteamService.isConnected || steamId == null) return@withContext ArchiveResult.Skipped("not connected to Steam")
-        val steam = SteamService.instance ?: return@withContext ArchiveResult.Skipped("Steam isn't running")
+        if (SteamService.instance == null) return@withContext ArchiveResult.Skipped("Steam isn't running")
 
         val container = runCatching { ContainerUtils.getContainer(context, containerId(gameId)) }.getOrNull()
             ?: return@withContext ArchiveResult.Skipped("no container")
@@ -173,8 +185,7 @@ object MinimalArchive {
 
         // From here the game is archived: make the next launch fetch every save from the cloud,
         // and treat it as a first boot (patches and redists are applied again).
-        steam.changeNumbersDao.deleteByAppId(gameId)
-        steam.fileChangeListsDao.deleteByAppId(gameId)
+        forgetSyncState(context, gameId)
         container.putExtra("appVersion", null)
         container.saveData()
         if (!FileUtils.delete(deleting)) Timber.w("Minimal: leftover prefix for $gameId at $deleting")
@@ -182,17 +193,31 @@ object MinimalArchive {
         ArchiveResult.Archived(bytes)
     }
 
+    /** Makes the next sync download every save, like on a new device. */
+    private suspend fun forgetSyncState(context: Context, gameId: Int) {
+        val db = EntryPointAccessors.fromApplication(context.applicationContext, ArchiveEntryPoint::class.java).database()
+        db.withTransaction {
+            db.appChangeNumbersDao().deleteByAppId(gameId)
+            db.appFileChangeListsDao().deleteByAppId(gameId)
+        }
+    }
+
     /**
      * Rebuilds an archived container's prefix (thin overlay when eligible, else the container
      * pattern), puts the kept registry hive back and leaves the cloud download to the launch.
      * Works offline as long as the base prefix / container pattern is on the device.
+     * A container that isn't archived (any more) is left alone: its saves are live.
      */
     suspend fun restore(context: Context, gameId: Int): Boolean = withContext(Dispatchers.IO) {
+        if (!isArchived(context, gameId)) return@withContext true
         val manager = ContainerManager(context)
         val container = manager.getContainerById(containerId(gameId)) ?: return@withContext false
         val dir = container.rootDir
         File(dir, DELETING_DIR).takeIf { it.exists() }?.let { FileUtils.delete(it) }
         val wine = File(dir, WINE_DIR)
+        // Again, not only when archiving: a sync since then may have put saves in the partial prefix deleted
+        // below, and the next sync would take them for deleted by the player and remove them from the cloud.
+        forgetSyncState(context, gameId)
         // Anything written into the container since archiving is a partial prefix; start clean.
         if (wine.exists()) FileUtils.delete(wine)
         val contents = ContentsManager(context)
