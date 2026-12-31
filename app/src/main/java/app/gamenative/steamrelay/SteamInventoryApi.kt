@@ -15,6 +15,7 @@ import `in`.dragonbra.javasteam.protobufs.steamclient.SteammessagesInventoryStea
 import `in`.dragonbra.javasteam.protobufs.steamclient.SteammessagesInventorySteamclient.CInventory_SplitItemStack_Request
 import `in`.dragonbra.javasteam.steam.handlers.steamunifiedmessages.SteamUnifiedMessages
 import `in`.dragonbra.javasteam.steam.handlers.steamunifiedmessages.callback.ServiceMethodResponse
+import `in`.dragonbra.javasteam.steam.steamclient.callbackmgr.CallbackMsg
 import `in`.dragonbra.javasteam.types.AsyncJobSingle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -51,6 +52,21 @@ interface SteamInventoryApi {
     suspend fun definitions(appId: Int): String
 }
 
+private const val TIMEOUT_MS = 20_000L
+
+/** JavaSteam cancels the future when a job times out, which must not look like our own coroutine being cancelled. */
+internal suspend fun <T : CallbackMsg> AsyncJobSingle<T>.answer(timeoutMs: Long = TIMEOUT_MS): T {
+    timeout = timeoutMs
+    return try {
+        toFuture().await()
+    } catch (e: CancellationException) {
+        currentCoroutineContext().ensureActive()
+        throw NoSteamAnswerException("Steam didn't answer in time")
+    } catch (e: Exception) {
+        throw NoSteamAnswerException("Steam call failed: ${e.message ?: e.javaClass.simpleName}")
+    }
+}
+
 /** Talks to Steam over the app's own login. */
 class JavaSteamInventoryApi : SteamInventoryApi {
 
@@ -60,19 +76,6 @@ class JavaSteamInventoryApi : SteamInventoryApi {
         val messages = client?.getHandler<SteamUnifiedMessages>()
         if (!SteamService.isLoggedIn || steamId == null || messages == null) throw NoSteamAnswerException("not logged in to Steam")
         return messages.createService(InventoryUnifiedService::class.java) to steamId
-    }
-
-    /** JavaSteam cancels the future when a job times out, which must not look like our own coroutine being cancelled. */
-    private suspend fun <T : ServiceMethodResponse<*>> AsyncJobSingle<T>.answer(timeoutMs: Long = TIMEOUT_MS): T {
-        timeout = timeoutMs
-        return try {
-            toFuture().await()
-        } catch (e: CancellationException) {
-            currentCoroutineContext().ensureActive()
-            throw NoSteamAnswerException("Steam didn't answer in time")
-        } catch (e: Exception) {
-            throw NoSteamAnswerException("Steam call failed: ${e.message ?: e.javaClass.simpleName}")
-        }
     }
 
     private fun ServiceMethodResponse<CInventory_Response.Builder>.toAnswer() = SteamInventoryAnswer(
@@ -158,10 +161,6 @@ class JavaSteamInventoryApi : SteamInventoryApi {
                 response.body!!.string().trimEnd('\u0000') // the archive ends in a NUL
             }
         }
-    }
-
-    private companion object {
-        const val TIMEOUT_MS = 20_000L
     }
 }
 

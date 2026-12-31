@@ -67,12 +67,36 @@ class SteamRelayServerTest {
         override suspend fun definitions(appId: Int) = """[{"itemdefid":"100","name":"Shard"}]"""
     }
 
+    private class FakeTickets : SteamTicketApi {
+        val log = java.util.Collections.synchronizedList(mutableListOf<String>())
+        var limited = 0
+        var fail = false
+
+        private fun ticket(name: String): SteamTicket {
+            if (fail) throw NoSteamAnswerException("offline")
+            log += name
+            return SteamTicket(byteArrayOf(20, 0, -1)) { log += "cancel $name" }
+        }
+
+        override suspend fun session(appId: Int) = ticket("session")
+        override suspend fun webApi(appId: Int, identity: String) = ticket("web $identity")
+        override suspend fun encrypted(appId: Int, userData: ByteArray): EncryptedTicketAnswer {
+            log += "encrypted ${userData.toList()}"
+            if (limited > 0) {
+                limited--
+                return EncryptedTicketAnswer(25, null)
+            }
+            return EncryptedTicketAnswer(1, byteArrayOf(8) + userData)
+        }
+    }
+
     private val steam = FakeSteam()
+    private val tickets = FakeTickets()
     private lateinit var session: SteamRelayServer.Session
 
     @Before
     fun start() {
-        session = SteamRelayServer.start(APP, SteamInventoryRelay(steam, checkDelayMs = 1))!!
+        session = SteamRelayServer.start(APP, SteamInventoryRelay(steam, checkDelayMs = 1), SteamTicketRelay(tickets, limitRetryMs = 1, limitRetries = 2))!!
     }
 
     @After
@@ -118,8 +142,11 @@ class SteamRelayServerTest {
     }
 
     @Test
-    fun `says it does inventories`() {
-        assertTrue("inventory" in json(request("/api/capabilities")).getValue("features").jsonArray.map { it.jsonPrimitive.content })
+    fun `says what it does`() {
+        assertEquals(
+            listOf("inventory", "session-tickets", "webapi-tickets", "encrypted-tickets"),
+            json(request("/api/capabilities")).getValue("features").jsonArray.map { it.jsonPrimitive.content },
+        )
     }
 
     @Test
@@ -127,6 +154,46 @@ class SteamRelayServerTest {
         assertEquals(404, request("/api/apps/480/inventory/items").first)
         assertEquals(404, request("/api/apps/480/inventory/drops/1", "{}").first)
         assertTrue(steam.sent.isEmpty())
+    }
+
+    private fun JsonObject.text(name: String) = getValue(name).jsonPrimitive.content
+
+    @Test
+    fun `tickets are handed out and cancelled`() {
+        val first = json(request("$TICKETS/session-ticket", "{}"))
+        assertEquals("1400ff", first.text("ticket"))
+        val second = json(request("$TICKETS/webapi-ticket", """{"identity":"shop"}"""))
+        assertNotEquals(first.text("id"), second.text("id"))
+        json(request("$TICKETS/session-ticket/${first.text("id")}/cancel", "{}"))
+        assertEquals(listOf("session", "web shop", "cancel session"), tickets.log)
+
+        tickets.fail = true
+        assertEquals(503, request("$TICKETS/session-ticket", "{}").first)
+        assertEquals(404, request("/api/apps/480/session-ticket", "{}").first)
+    }
+
+    @Test
+    fun `old tickets make room for new ones, and the rest go when the game exits`() = runBlocking {
+        val relay = SteamTicketRelay(tickets)
+        repeat(SteamTicketRelay.MAX_LIVE + 1) { relay.session(APP) }
+        assertEquals(1, tickets.log.count { it == "cancel session" })
+        relay.close()
+        assertEquals(SteamTicketRelay.MAX_LIVE + 1, tickets.log.count { it == "cancel session" })
+    }
+
+    @Test
+    fun `encrypted tickets have the game's data in them and wait for steam's limit`() {
+        tickets.limited = 2
+        val reply = json(request("$TICKETS/encrypted-ticket", """{"userData":"01FE"}"""))
+        assertEquals(1, reply.result())
+        assertEquals("0801fe", reply.text("ticket"))
+        assertEquals(3, tickets.log.size)
+
+        tickets.limited = 9
+        val refused = json(request("$TICKETS/encrypted-ticket", """{"userData":""}"""))
+        assertEquals(25, refused.result())
+        assertEquals("", refused.text("ticket"))
+        assertEquals(400, request("$TICKETS/encrypted-ticket", """{"userData":"0x"}""").first)
     }
 
     @Test
@@ -283,6 +350,7 @@ class SteamRelayServerTest {
 
     private companion object {
         const val APP = 4828800
+        const val TICKETS = "/api/apps/$APP"
         const val INVENTORY = "/api/apps/$APP/inventory"
         const val SHARDS = 282202064293950690uL
     }
