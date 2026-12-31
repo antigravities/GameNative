@@ -2795,8 +2795,7 @@ fun XServerScreen(
                             runCatching { NeuralScaleNpu.endSession() }
                                 .onFailure { Timber.w(it, "Error releasing NPU session after setup failure") }
                             PluviaApp.xEnvironment = null
-                            // A cancelled launch has no relay any more, and by now there could be a newer launch's.
-                            if (!launchCancel.get()) SteamRelayServer.stop()
+                            SteamRelayServer.stop(unless = launchCancel::get)
                             if (!launchCancel.get()) onGameLaunchError?.invoke("Failed to setup wine: ${e.message}")
                         } finally {
                             setupExecutor.shutdown()

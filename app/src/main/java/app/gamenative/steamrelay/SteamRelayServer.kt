@@ -53,41 +53,58 @@ object SteamRelayServer {
         fun env(): Map<String, String> = mapOf("GBE_CLASSIC_HUB_URL" to url, "GBE_CLASSIC_HUB_KEY" to key)
     }
 
-    private var engine: EmbeddedServer<*, *>? = null
+    private class Running(val server: EmbeddedServer<*, *>, val relay: SteamInventoryRelay)
+
+    private var running: Running? = null // guarded by this object's lock, which is never held while waiting
 
     /**
      * Starts the server for one game, replacing an earlier one. Null if it couldn't start; the game then runs without it.
+     * Waits for the port, so not for the main thread.
      *
      * [cancelled] is the launch's cancel flag. Exiting sets it before calling [stop], so a launch that gets here after
      * its exit doesn't leave a server behind or replace a newer launch's.
      */
-    @Synchronized
     fun start(
         appId: Int,
         relay: SteamInventoryRelay = SteamInventoryRelay(JavaSteamInventoryApi()),
         cancelled: () -> Boolean = { false },
     ): Session? {
+        stop(unless = cancelled)
         if (cancelled()) return null
-        stop()
+
         val key = ByteArray(32).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
         val server = embeddedServer(CIO, port = 0, host = HOST) { relayModule(appId, key, relay) }
-        return try {
+        val port = try {
             server.start(wait = false)
-            val port = runBlocking { withTimeout(5_000) { server.engine.resolvedConnectors().first().port } }
-            engine = server
-            Timber.tag(TAG).i("serving app %d on %s:%d", appId, HOST, port)
-            Session("http://$HOST:$port", key)
+            runBlocking { withTimeout(5_000) { server.engine.resolvedConnectors().first().port } }
         } catch (e: Exception) {
             Timber.tag(TAG).e(e, "could not start")
             stopInBackground(server)
-            null
+            return null
         }
+
+        val published = synchronized(this) {
+            if (cancelled()) false else true.also { running = Running(server, relay) }
+        }
+        if (!published) {
+            stopInBackground(server)
+            return null
+        }
+        Timber.tag(TAG).i("serving app %d on %s:%d", appId, HOST, port)
+        return Session("http://$HOST:$port", key)
     }
 
-    @Synchronized
-    fun stop() {
-        engine?.let { stopInBackground(it) }
-        engine = null
+    /**
+     * Stops the server. Changes that were still waiting never reach Steam, even if the server takes a moment to go away.
+     * Does nothing when [unless] says so: a launch passes its cancel flag, because once it's cancelled the server
+     * can already be a newer launch's.
+     */
+    fun stop(unless: () -> Boolean = { false }) {
+        val stopped = synchronized(this) {
+            if (unless()) null else running.also { running = null }
+        } ?: return
+        stopped.relay.close()
+        stopInBackground(stopped.server)
     }
 
     // Stopping waits for open calls, and exiting a game happens on the main thread.
