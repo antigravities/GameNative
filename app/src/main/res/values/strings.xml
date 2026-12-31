@@ -1003,6 +1003,8 @@
     <string name="steam_offline_mode">Steam Offline Mode</string>
     <string name="steam_offline_mode_description">Launch Steam games in offline mode</string>
     <string name="steam_relay">Steam Relay (Experimental)</string>
+    <string name="steam_relay_warning_title">Steam Relay Is On</string>
+    <string name="steam_relay_warning_message">This game can change things on your real Steam account, like picking up, crafting or using up items. Items it uses up are gone for good, and this can\'t be undone.\n\nYou can turn Steam Relay off in the game\'s container settings, on the General tab.</string>
     <string name="steam_relay_description">Lets games use some Steam features on your real account, like item drops, without the Steam client. Items a game uses up are gone from your account.</string>
     <string name="achievement_unlocked">Achievement Unlocked</string>
     <string name="settings_achievement_notification_position">Achievement Notification Position</string>

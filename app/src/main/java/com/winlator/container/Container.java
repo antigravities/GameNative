@@ -125,6 +125,7 @@ public class Container {
     private boolean launchRealSteam;
     private boolean launchBionicSteam;
     private static final String ANTICHEAT_ACCEPTED_EXTRA = "anticheatAccepted";
+    private static final String STEAM_RELAY_ACCEPTED_EXTRA = "steamRelayAccepted";
     private boolean enableAnticheat;
     private boolean anticheatUserSet;
     private boolean allowSteamUpdates;
@@ -881,6 +882,8 @@ public class Container {
     /** Checked persistence for callers that must not report success after a failed write. */
     public boolean saveDataChecked() {
         try {
+            // Turned off, by whatever changed it: SteamRelayGate asks again once it's back on.
+            if (!steamRelay && isSteamRelayAccepted()) putExtra(STEAM_RELAY_ACCEPTED_EXTRA, null);
             String content = getSaveJson();
             if (!FileUtils.writeString(getConfigFile(), content)) return false;
             if (!FileUtils.writeString(getConfigBackupFile(), content)) {
@@ -1408,6 +1411,14 @@ public class Container {
 
     public void setSteamRelay(boolean steamRelay) {
         this.steamRelay = steamRelay;
+    }
+
+    public boolean isSteamRelayAccepted() {
+        return "1".equals(getExtra(STEAM_RELAY_ACCEPTED_EXTRA));
+    }
+
+    public void setSteamRelayAccepted() {
+        putExtra(STEAM_RELAY_ACCEPTED_EXTRA, "1");
     }
 
     public boolean isSteamOfflineMode() {

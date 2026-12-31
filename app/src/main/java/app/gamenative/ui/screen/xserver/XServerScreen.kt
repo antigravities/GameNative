@@ -63,6 +63,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import app.gamenative.MainActivity
+import app.gamenative.launch.SteamRelayGate
 import app.gamenative.mcp.McpLaunchSession
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -4826,10 +4827,8 @@ private fun setupXEnvironment(
         // Set steam type for selecting appropriate box64rc
         guestProgramLauncherComponent.setSteamType(container.getSteamType())
         if (!container.isLaunchRealSteam && !container.isLaunchBionicSteam) envVars.put("PROTON_DISABLE_LSTEAMCLIENT", "1")
-        // Only the Steam emulator uses it: the real client has its own connection to Steam.
-        if (container.isSteamRelay && gameSource == GameSource.STEAM && !bootToContainer && !testGraphics && !offline &&
-            !container.isSteamOfflineMode && !container.isLaunchRealSteam && !container.isLaunchBionicSteam &&
-            !container.isUseLegacyDRM // a different emulator, SteamRelayDlls aren't used there
+        if (SteamRelayGate.usesRelay(container, gameSource) && container.isSteamRelayAccepted &&
+            !bootToContainer && !testGraphics && !offline
         ) {
             SteamRelayServer.start(ContainerUtils.extractGameIdFromContainerId(appId), cancelled = launchCancel::get)
                 ?.env()?.forEach { (name, value) -> envVars.put(name, value) }
