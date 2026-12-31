@@ -2795,6 +2795,8 @@ fun XServerScreen(
                             runCatching { NeuralScaleNpu.endSession() }
                                 .onFailure { Timber.w(it, "Error releasing NPU session after setup failure") }
                             PluviaApp.xEnvironment = null
+                            // A cancelled launch has no relay any more, and by now there could be a newer launch's.
+                            if (!launchCancel.get()) SteamRelayServer.stop()
                             if (!launchCancel.get()) onGameLaunchError?.invoke("Failed to setup wine: ${e.message}")
                         } finally {
                             setupExecutor.shutdown()
@@ -4829,7 +4831,7 @@ private fun setupXEnvironment(
         if (container.isSteamRelay && gameSource == GameSource.STEAM && !bootToContainer && !testGraphics && !offline &&
             !container.isSteamOfflineMode && !container.isLaunchRealSteam && !container.isLaunchBionicSteam
         ) {
-            SteamRelayServer.start(ContainerUtils.extractGameIdFromContainerId(appId))
+            SteamRelayServer.start(ContainerUtils.extractGameIdFromContainerId(appId), cancelled = launchCancel::get)
                 ?.env()?.forEach { (name, value) -> envVars.put(name, value) }
         }
         if (!bootToContainer && !testGraphics) {
@@ -5903,7 +5905,6 @@ private fun exit(
     if (GameNativeDrm.isLoaded) GameNativeDrm.nativeStop()
     PluviaApp.shutdownEnvironment()
     EaLaunchSupport.stop()
-    SteamRelayServer.stop()
 
     // FEX writes its code maps as it goes and flushes on a normal guest exit; a process the teardown
     // had to kill loses only its unflushed tail. Ship what is on disk once the environment is down.

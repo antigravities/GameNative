@@ -55,9 +55,19 @@ object SteamRelayServer {
 
     private var engine: EmbeddedServer<*, *>? = null
 
-    /** Starts the server for one game, replacing an earlier one. Null if it couldn't start; the game then runs without it. */
+    /**
+     * Starts the server for one game, replacing an earlier one. Null if it couldn't start; the game then runs without it.
+     *
+     * [cancelled] is the launch's cancel flag. Exiting sets it before calling [stop], so a launch that gets here after
+     * its exit doesn't leave a server behind or replace a newer launch's.
+     */
     @Synchronized
-    fun start(appId: Int, relay: SteamInventoryRelay = SteamInventoryRelay(JavaSteamInventoryApi())): Session? {
+    fun start(
+        appId: Int,
+        relay: SteamInventoryRelay = SteamInventoryRelay(JavaSteamInventoryApi()),
+        cancelled: () -> Boolean = { false },
+    ): Session? {
+        if (cancelled()) return null
         stop()
         val key = ByteArray(32).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
         val server = embeddedServer(CIO, port = 0, host = HOST) { relayModule(appId, key, relay) }
