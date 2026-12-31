@@ -127,6 +127,7 @@ import `in`.dragonbra.javasteam.steam.handlers.steamapps.callback.DepotKeyCallba
 import `in`.dragonbra.javasteam.steam.handlers.steamapps.callback.LicenseListCallback
 import `in`.dragonbra.javasteam.steam.handlers.steamcloud.SteamCloud
 import `in`.dragonbra.javasteam.steam.handlers.steamfriends.SteamFriends
+import `in`.dragonbra.javasteam.steam.handlers.steamfriends.callback.FriendsListCallback
 import `in`.dragonbra.javasteam.steam.handlers.steamfriends.callback.PersonaStateCallback
 import `in`.dragonbra.javasteam.steam.handlers.steamgameserver.SteamGameServer
 import `in`.dragonbra.javasteam.steam.handlers.steammasterserver.SteamMasterServer
@@ -650,6 +651,12 @@ class SteamService : Service(), IChallengeUrlChanged {
             private set
         val isLoggedIn: Boolean
             get() = instance?.steamClient?.steamID?.isValid == true
+
+        /** Changes with every full friends list from Steam, null until the one of this login is there. An empty list counts. */
+        @Volatile
+        var friendsListVersion: Int? = null
+            private set
+        private var friendsListsReceived = 0
         var isWaitingForQRAuth: Boolean = false
             private set
 
@@ -4769,6 +4776,7 @@ class SteamService : Service(), IChallengeUrlChanged {
                     add(subscribe(LoggedOnCallback::class.java, ::onLoggedOn))
                     add(subscribe(LoggedOffCallback::class.java, ::onLoggedOff))
                     add(subscribe(PersonaStateCallback::class.java, ::onPersonaStateReceived))
+                    add(subscribe(FriendsListCallback::class.java) { if (!it.isIncremental) friendsListVersion = ++friendsListsReceived })
                     add(subscribe(LicenseListCallback::class.java, ::onLicenseList))
                     add(subscribe(PlayingSessionStateCallback::class.java, ::onPlayingSessionState))
                     add(subscribe(DepotKeyCallback::class.java) { noteDepotKeyResolved(it.depotID) })
@@ -4888,6 +4896,7 @@ class SteamService : Service(), IChallengeUrlChanged {
         _loginResult = LoginResult.Failed
         isRunning = false
         isConnected = false
+        friendsListVersion = null
         isLoggingOut = false
         isWaitingForQRAuth = false
         setFamilyGroupId(0L)
@@ -4971,6 +4980,7 @@ class SteamService : Service(), IChallengeUrlChanged {
         Timber.i("Disconnected from Steam. User initiated: ${callback.isUserInitiated}")
 
         isConnected = false
+        friendsListVersion = null
         offlineAchievementSyncJob?.cancel()
         offlineAchievementSyncJob = null
 
