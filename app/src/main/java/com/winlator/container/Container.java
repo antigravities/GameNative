@@ -198,6 +198,9 @@ public class Container {
 
     private boolean localSavesOnly = false;
 
+    // Send some of the game's Steam calls to the real account (SteamRelayServer)
+    private boolean steamRelay = false;
+
     private boolean steamOfflineMode = false;
 
     private boolean loadMods = false;
@@ -1004,6 +1007,8 @@ public class Container {
         // Local saves only setting
         data.put("localSavesOnly", localSavesOnly);
 
+        data.put("steamRelay", steamRelay);
+
         // Steam offline mode setting
         data.put("steamOfflineMode", steamOfflineMode);
         data.put("loadMods", loadMods);
@@ -1266,6 +1271,9 @@ public class Container {
                 case "localSavesOnly":
                     this.localSavesOnly = data.getBoolean(key);
                     break;
+                case "steamRelay":
+                    this.steamRelay = data.getBoolean(key);
+                    break;
                 case "steamOfflineMode":
                     this.steamOfflineMode = data.getBoolean(key);
                     break;
@@ -1387,6 +1395,14 @@ public class Container {
 
     public void setLocalSavesOnly(boolean localSavesOnly) {
         this.localSavesOnly = localSavesOnly;
+    }
+
+    public boolean isSteamRelay() {
+        return steamRelay;
+    }
+
+    public void setSteamRelay(boolean steamRelay) {
+        this.steamRelay = steamRelay;
     }
 
     public boolean isSteamOfflineMode() {

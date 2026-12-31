@@ -130,6 +130,7 @@ class ContainerDataInputMapTest {
         "language" to "english",
         "forceDlc" to false,
         "localSavesOnly" to false,
+        "steamRelay" to false,
         "steamOfflineMode" to false,
         "useLegacyDRM" to false,
         "unpackFiles" to false,

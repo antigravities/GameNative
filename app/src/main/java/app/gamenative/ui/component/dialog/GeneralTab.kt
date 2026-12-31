@@ -462,6 +462,13 @@ fun GeneralTabContent(
         )
         SettingsSwitch(
             colors = settingsTileColorsAlt(),
+            title = { Text(text = stringResource(R.string.steam_relay)) },
+            subtitle = { Text(text = stringResource(R.string.steam_relay_description)) },
+            state = config.steamRelay,
+            onCheckedChange = { state.config.value = config.copy(steamRelay = it) },
+        )
+        SettingsSwitch(
+            colors = settingsTileColorsAlt(),
             title = { Text(text = stringResource(R.string.epic_offline_mode)) },
             subtitle = { Text(text = stringResource(R.string.epic_offline_mode_description)) },
             state = config.epicOfflineMode,

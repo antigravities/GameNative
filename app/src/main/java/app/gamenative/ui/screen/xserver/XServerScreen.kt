@@ -87,6 +87,7 @@ import app.gamenative.runtime.requireWineRuntime
 import app.gamenative.optimize.OptimizeCards
 import app.gamenative.optimize.OptimizeController
 import app.gamenative.shadercache.FossilizeManager
+import app.gamenative.steamrelay.SteamRelayServer
 import app.gamenative.ui.screen.minimal.MinUiSteamDroppedToast
 import app.gamenative.ui.theme.ThemedAlertDialog
 import app.gamenative.ui.util.SnackbarManager
@@ -4824,6 +4825,13 @@ private fun setupXEnvironment(
         // Set steam type for selecting appropriate box64rc
         guestProgramLauncherComponent.setSteamType(container.getSteamType())
         if (!container.isLaunchRealSteam && !container.isLaunchBionicSteam) envVars.put("PROTON_DISABLE_LSTEAMCLIENT", "1")
+        // Only the Steam emulator uses it: the real client has its own connection to Steam.
+        if (container.isSteamRelay && gameSource == GameSource.STEAM && !bootToContainer && !testGraphics && !offline &&
+            !container.isSteamOfflineMode && !container.isLaunchRealSteam && !container.isLaunchBionicSteam
+        ) {
+            SteamRelayServer.start(ContainerUtils.extractGameIdFromContainerId(appId))
+                ?.env()?.forEach { (name, value) -> envVars.put(name, value) }
+        }
         if (!bootToContainer && !testGraphics) {
             val installDir = container.drives?.let { ContainerUtils.getADrivePath(it) }?.let { File(it) }
             if (installDir != null && runCatching { DotNetCoreDetector.isDotNetCore(installDir) }.getOrDefault(false)) {
@@ -5895,6 +5903,7 @@ private fun exit(
     if (GameNativeDrm.isLoaded) GameNativeDrm.nativeStop()
     PluviaApp.shutdownEnvironment()
     EaLaunchSupport.stop()
+    SteamRelayServer.stop()
 
     // FEX writes its code maps as it goes and flushes on a normal guest exit; a process the teardown
     // had to kill loses only its unflushed tail. Ship what is on disk once the environment is down.

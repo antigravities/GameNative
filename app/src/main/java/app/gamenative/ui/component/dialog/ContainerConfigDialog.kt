@@ -367,6 +367,7 @@ private fun ContainerData.withTabFields(other: ContainerData, tab: Int): Contain
         unpackFiles = other.unpackFiles,
         loadMods = other.loadMods,
         steamOfflineMode = other.steamOfflineMode,
+        steamRelay = other.steamRelay,
         epicOfflineMode = other.epicOfflineMode,
         disableEpicOverlay = other.disableEpicOverlay,
         launchRealSteam = other.launchRealSteam,
