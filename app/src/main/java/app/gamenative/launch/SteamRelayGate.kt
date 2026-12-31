@@ -10,6 +10,7 @@ import androidx.compose.ui.res.stringResource
 import app.gamenative.R
 import app.gamenative.data.GameSource
 import app.gamenative.ui.component.dialog.MessageDialog
+import app.gamenative.utils.ContainerUtils
 import com.winlator.container.Container
 import com.winlator.container.ContainerManager
 import kotlinx.coroutines.CompletableDeferred
@@ -22,9 +23,11 @@ import kotlinx.coroutines.sync.withLock
  */
 object SteamRelayGate {
 
+    private class Request(val gameName: String, val result: CompletableDeferred<Boolean>)
+
     private val lock = Mutex()
 
-    private var request by mutableStateOf<CompletableDeferred<Boolean>?>(null)
+    private var request by mutableStateOf<Request?>(null)
 
     /** Only the Steam emulator uses the relay: the real client has its own connection to Steam. */
     fun usesRelay(container: Container, gameSource: GameSource): Boolean =
@@ -45,7 +48,7 @@ object SteamRelayGate {
         if (isOffline || !usesRelay(container, gameSource) || container.isSteamRelayAccepted) return@withLock true
 
         setLoadingDialogVisible(false)
-        if (!ask()) return@withLock false
+        if (!ask(ContainerUtils.resolveGameName(container.id))) return@withLock false
 
         container.setSteamRelayAccepted()
         if (temporaryOverride) {
@@ -61,9 +64,9 @@ object SteamRelayGate {
         true
     }
 
-    private suspend fun ask(): Boolean {
+    private suspend fun ask(gameName: String): Boolean {
         val result = CompletableDeferred<Boolean>()
-        request = result
+        request = Request(gameName, result)
         return try {
             result.await()
         } finally {
@@ -78,12 +81,12 @@ object SteamRelayGate {
             MessageDialog(
                 visible = true,
                 title = stringResource(R.string.steam_relay_warning_title),
-                message = stringResource(R.string.steam_relay_warning_message),
+                message = stringResource(R.string.steam_relay_warning_message, current.gameName),
                 confirmBtnText = stringResource(R.string.run_app),
                 dismissBtnText = stringResource(R.string.cancel),
-                onConfirmClick = { current.complete(true) },
-                onDismissClick = { current.complete(false) },
-                onDismissRequest = { current.complete(false) },
+                onConfirmClick = { current.result.complete(true) },
+                onDismissClick = { current.result.complete(false) },
+                onDismissRequest = { current.result.complete(false) },
             )
         }
     }
