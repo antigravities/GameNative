@@ -29,7 +29,13 @@ class SteamInventoryRelay(
     private val steam: SteamInventoryApi,
     private val checkDelayMs: Long = 2_000L,
 ) {
-    private val changes = Mutex()
+    @Volatile
+    private var closed = false
+
+    /** The game exited: changes that haven't been sent to Steam yet never will be. One that was sent runs to its end. */
+    fun close() {
+        closed = true
+    }
 
     suspend fun definitions(appId: Int): String = steam.definitions(appId)
 
@@ -94,6 +100,7 @@ class SteamInventoryRelay(
      */
     private suspend fun dispatch(what: String, block: suspend () -> InventoryReply): InventoryReply {
         currentCoroutineContext().ensureActive()
+        if (closed) throw NoSteamAnswerException("the game exited")
         return withContext(NonCancellable) {
             block().also { Timber.tag(TAG).i("%s: result %d, items %s, removed %s", what, it.result, it.items, it.removed) }
         }
@@ -142,6 +149,9 @@ class SteamInventoryRelay(
     companion object {
         private const val TAG = "SteamRelay"
         private const val CHECKS = 3
+
+        // Shared by all relays: a change from the last launch can still be running when the next one starts.
+        private val changes = Mutex()
         const val OK = 1
         const val TIMEOUT = 16
 

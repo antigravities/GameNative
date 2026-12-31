@@ -205,8 +205,37 @@ class SteamRelayServerTest {
     }
 
     @Test
+    fun `stopping the server drops requests that are still waiting`() = runBlocking {
+        val block = CompletableDeferred<Unit>().also { steam.blockDrops = it }
+        // the answers don't matter, the server is going away
+        val sent = launch(Dispatchers.IO) { runCatching { request("$INVENTORY/drops/1", "{}") } }
+        while (steam.sent.isEmpty()) delay(1)
+        val waiting = launch(Dispatchers.IO) { runCatching { request("$INVENTORY/exchange", exchange) } }
+        delay(200)
+        SteamRelayServer.stop()
+        block.complete(Unit)
+        joinAll(sent, waiting)
+        assertEquals(listOf("drop 1"), steam.sent)
+        assertEquals(3, steam.stacks[SHARDS])
+    }
+
+    @Test
+    fun `the next launch waits for a change from the last one`() = runBlocking {
+        val block = CompletableDeferred<Unit>().also { steam.blockDrops = it }
+        val old = launch(Dispatchers.Default) { SteamInventoryRelay(steam).claimDrop(APP, 1uL) }
+        while (steam.sent.isEmpty()) delay(1)
+        val new = launch(Dispatchers.Default) { SteamInventoryRelay(steam).exchange(APP, 200uL, listOf(ItemUse(SHARDS, 3))) }
+        delay(50)
+        assertEquals(listOf("drop 1"), steam.sent)
+        block.complete(Unit)
+        joinAll(old, new)
+        assertEquals(listOf("drop 1", "exchange 200"), steam.sent)
+    }
+
+    @Test
     fun `a launch that was cancelled doesn't start or replace a server`() {
         assertNull(SteamRelayServer.start(480, SteamInventoryRelay(steam), cancelled = { true }))
+        SteamRelayServer.stop(unless = { true })
         assertEquals(200, request("/api/capabilities").first)
     }
 
