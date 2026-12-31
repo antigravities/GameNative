@@ -433,6 +433,7 @@ object ContainerUtils {
             useSteamInput = useSteamInput,
             forceDlc = container.isForceDlc,
             localSavesOnly = container.isLocalSavesOnly,
+            steamRelay = container.isSteamRelay,
             steamOfflineMode = container.isSteamOfflineMode(),
             loadMods = container.isLoadMods(),
             epicOfflineMode = container.isEpicOfflineMode(),
@@ -941,6 +942,7 @@ object ContainerUtils {
         container.setExternalDisplaySwap(containerData.externalDisplaySwap)
         container.setForceDlc(containerData.forceDlc)
         container.setLocalSavesOnly(containerData.localSavesOnly)
+        container.setSteamRelay(containerData.steamRelay)
         container.setSteamOfflineMode(containerData.steamOfflineMode)
         container.setLoadMods(containerData.loadMods)
         container.setEpicOfflineMode(containerData.epicOfflineMode)

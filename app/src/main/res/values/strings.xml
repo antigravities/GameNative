@@ -1002,6 +1002,8 @@
     <string name="launch_bionic_steam_description">Enables online play, improves compatibility\nDoes not always work\nBack up your saves before trying this</string>
     <string name="steam_offline_mode">Steam Offline Mode</string>
     <string name="steam_offline_mode_description">Launch Steam games in offline mode</string>
+    <string name="steam_relay">Steam Relay (Experimental)</string>
+    <string name="steam_relay_description">Lets games use some Steam features on your real account, like item drops, without the Steam client. Items a game uses up are gone from your account.</string>
     <string name="achievement_unlocked">Achievement Unlocked</string>
     <string name="settings_achievement_notification_position">Achievement Notification Position</string>
     <string name="achievement_position_top_left">Top Left</string>
