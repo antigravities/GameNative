@@ -49,6 +49,14 @@ add_custom_command(
     DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/winlator/window.frag
 )
 
+add_custom_command(
+    OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/window_copy_frag.h
+    COMMAND glslangValidator -V --vn window_copy_frag_code -x
+            -o ${CMAKE_CURRENT_BINARY_DIR}/window_copy_frag.h
+            ${CMAKE_CURRENT_SOURCE_DIR}/winlator/window_copy.frag
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/winlator/window_copy.frag
+)
+
 add_library(vulkan_renderer SHARED
             winlator/vulkan_jni.cpp
             winlator/VulkanRendererContext.cpp
@@ -71,7 +79,8 @@ add_library(vulkan_renderer SHARED
             lsfg/lsfg_pacer.cpp
             lsfg/vkr_lsfg.cpp
             ${CMAKE_CURRENT_BINARY_DIR}/window_vert.h
-            ${CMAKE_CURRENT_BINARY_DIR}/window_frag.h)
+            ${CMAKE_CURRENT_BINARY_DIR}/window_frag.h
+            ${CMAKE_CURRENT_BINARY_DIR}/window_copy_frag.h)
 
 target_include_directories(vulkan_renderer PRIVATE
                            ${CMAKE_CURRENT_BINARY_DIR}

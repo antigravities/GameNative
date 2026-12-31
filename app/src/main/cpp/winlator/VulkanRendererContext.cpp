@@ -7,10 +7,12 @@
 #include <cstdlib>
 #include <cstring>
 #include <algorithm>
+#include <cmath>
 #include <inttypes.h>
 #include <dlfcn.h>
 #include "window_vert.h"
 #include "window_frag.h"
+#include "window_copy_frag.h"
 
 VulkanRendererContext::VulkanRendererContext(ANativeWindow* win, int cW, int cH, void* aHandle, bool fgArmed)
     : window(win), surfaceWidth(cW), surfaceHeight(cH), containerWidth(cW), containerHeight(cH),
@@ -18,7 +20,8 @@ VulkanRendererContext::VulkanRendererContext(ANativeWindow* win, int cW, int cH,
 {
     createInstance(); createSurface(); pickPhysicalDevice(); createLogicalDevice();
     createSwapchain(); createRenderPass(); createDSLayout();
-    createPipeline(true, pipeline);
+    createPipeline(true, window_frag_code, sizeof(window_frag_code), pipeline);
+    createPipeline(false, window_copy_frag_code, sizeof(window_copy_frag_code), copyPipeline);
     createFramebuffers(); createCmdPool(); createSampler();
     createWinTexPool(); createCursorDS(); createCmdBufs(); createSyncObjects();
     isRunning = true;
@@ -53,6 +56,7 @@ VulkanRendererContext::~VulkanRendererContext() {
     vk_.DestroySampler(device, sampler, nullptr);
     vk_.DestroyDescriptorPool(device, winTexPool, nullptr);
     vk_.DestroyPipeline(device, pipeline, nullptr);
+    vk_.DestroyPipeline(device, copyPipeline, nullptr);
     vk_.DestroyPipelineLayout(device, pipeLayout, nullptr);
     vk_.DestroyDescriptorSetLayout(device, dsLayout, nullptr);
     for (uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
@@ -448,7 +452,7 @@ VkShaderModule VulkanRendererContext::makeShader(const uint32_t* code, size_t sz
     return m;
 }
 
-void VulkanRendererContext::createPipeline(bool blend, VkPipeline& out) {
+void VulkanRendererContext::createPipeline(bool blend, const uint32_t* fragCode, size_t fragSize, VkPipeline& out) {
     if (pipeLayout==VK_NULL_HANDLE) {
         VkPushConstantRange pc{}; pc.stageFlags=VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT;
         pc.size=sizeof(WindowPushConstants);
@@ -457,7 +461,7 @@ void VulkanRendererContext::createPipeline(bool blend, VkPipeline& out) {
         if (vk_.CreatePipelineLayout(device,&li,nullptr,&pipeLayout)!=VK_SUCCESS) throw std::runtime_error("pipelayout");
     }
     auto vert=makeShader(window_vert_code,sizeof(window_vert_code));
-    auto frag=makeShader(window_frag_code,sizeof(window_frag_code));
+    auto frag=makeShader(fragCode,fragSize);
     VkPipelineShaderStageCreateInfo stages[2]{};
     stages[0].sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO; stages[0].stage=VK_SHADER_STAGE_VERTEX_BIT; stages[0].module=vert; stages[0].pName="main";
     stages[1].sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO; stages[1].stage=VK_SHADER_STAGE_FRAGMENT_BIT; stages[1].module=frag; stages[1].pName="main";
@@ -880,7 +884,8 @@ void VulkanRendererContext::recordCmdBuf(VkCommandBuffer cb, VkFramebuffer targe
     vk_.CmdSetViewport(cb, 0, 1, &vp);
     VkRect2D sc{{0,0},tgtExt}; vk_.CmdSetScissor(cb, 0, 1, &sc);
 
-    vk_.CmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+    const bool copyOnly = !hasPictureChanges();
+    vk_.CmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, copyOnly ? copyPipeline : pipeline);
     for (auto& d : draws) {
         if (d.ds==VK_NULL_HANDLE) continue;
         vk_.CmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeLayout, 0, 1, &d.ds, 0, nullptr);
@@ -905,6 +910,8 @@ void VulkanRendererContext::recordCmdBuf(VkCommandBuffer cb, VkFramebuffer targe
     }
 
     if (cursorDrawn) {
+        // The cursor needs its transparency.
+        if (copyOnly) vk_.CmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
         vk_.CmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeLayout, 0, 1, &cursorDS, 0, nullptr);
         float cx=(float)std::max(0,(int)ptrX-curHotX), cy=(float)std::max(0,(int)ptrY-curHotY);
         WindowPushConstants cpc{};
@@ -1790,6 +1797,13 @@ void VulkanRendererContext::setSwapRB(bool enabled) {
 
 }
 
+/** Whether window.frag would change the picture. The sliders move in float steps, so they may not come back to exactly 0 or 1. */
+bool VulkanRendererContext::hasPictureChanges() const {
+    constexpr float tolerance = 0.001f;
+    return activeEffectId != 0 || activeEffectMask != 0 || std::fabs(activeBrightness) > tolerance ||
+           std::fabs(activeContrast) > tolerance || std::fabs(activeGamma - 1.0f) > tolerance;
+}
+
 void VulkanRendererContext::setEffect(int effectId, float sharpness, int effectMask, float brightness, float contrast, float gamma) {
     activeEffectId = effectId;
     activeSharpness = std::max(0.0f, std::min(1.0f, sharpness));
@@ -1797,8 +1811,9 @@ void VulkanRendererContext::setEffect(int effectId, float sharpness, int effectM
     activeBrightness = std::max(-1.0f, std::min(1.0f, brightness));
     activeContrast = std::max(-1.0f, std::min(1.0f, contrast));
     activeGamma = std::max(0.1f, std::min(4.0f, gamma));
-    RLOG("setEffect: id=%d sharpness=%.3f mask=%d brightness=%.3f contrast=%.3f gamma=%.3f",
-        activeEffectId, activeSharpness, activeEffectMask, activeBrightness, activeContrast, activeGamma);
+    RLOG("setEffect: id=%d sharpness=%.3f mask=%d brightness=%.3f contrast=%.3f gamma=%.3f, %s",
+        activeEffectId, activeSharpness, activeEffectMask, activeBrightness, activeContrast, activeGamma,
+        hasPictureChanges() ? "changes the picture" : "plain copy");
     needsRender.store(true);
     dirtyCV.notify_one();
 }
