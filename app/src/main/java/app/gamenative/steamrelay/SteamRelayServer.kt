@@ -26,7 +26,11 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -36,7 +40,7 @@ import timber.log.Timber
 
 /**
  * Lets the Steam emulator inside Wine make some Steam calls on the real account: our gbe_fork build sends them here,
- * and [SteamInventoryRelay] and [SteamTicketRelay] ask Steam over the app's login.
+ * and [SteamInventoryRelay], [SteamTicketRelay] and [SteamLeaderboardRelay] ask Steam over the app's login.
  *
  * Runs only while a game that opted in is running, on 127.0.0.1, with a new key for every launch, and only answers for
  * that game. The paths are the same as classic-steam-hub's, so the emulator doesn't need to know which one it talks to.
@@ -47,7 +51,7 @@ object SteamRelayServer {
     private const val KEY_HEADER = "X-Hub-Key"
 
     /** What this server can do. The emulator asks once and keeps its normal emulation for everything that isn't listed. */
-    private val FEATURES = listOf("inventory", "session-tickets", "webapi-tickets", "encrypted-tickets")
+    private val FEATURES = listOf("inventory", "session-tickets", "webapi-tickets", "encrypted-tickets", "leaderboards", "personas")
 
     /** What the emulator needs to find the server. */
     data class Session(val url: String, val key: String) {
@@ -74,6 +78,7 @@ object SteamRelayServer {
         appId: Int,
         inventory: SteamInventoryRelay = SteamInventoryRelay(JavaSteamInventoryApi()),
         tickets: SteamTicketRelay = SteamTicketRelay(JavaSteamTicketApi()),
+        leaderboards: SteamLeaderboardRelay = SteamLeaderboardRelay(JavaSteamLeaderboardApi()),
         log: SteamRelayLog = SteamRelayLog(null),
         cancelled: () -> Boolean = { false },
     ): Session? {
@@ -81,7 +86,7 @@ object SteamRelayServer {
         if (cancelled()) return null
 
         val key = ByteArray(32).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
-        val server = embeddedServer(CIO, port = 0, host = HOST) { relayModule(appId, key, inventory, tickets, log) }
+        val server = embeddedServer(CIO, port = 0, host = HOST) { relayModule(appId, key, inventory, tickets, leaderboards, log) }
         val port = try {
             server.start(wait = false)
             runBlocking { withTimeout(5_000) { server.engine.resolvedConnectors().first().port } }
@@ -133,6 +138,7 @@ object SteamRelayServer {
         key: String,
         inventory: SteamInventoryRelay,
         tickets: SteamTicketRelay,
+        leaderboards: SteamLeaderboardRelay,
         log: SteamRelayLog,
     ) {
         intercept(ApplicationCallPipeline.Plugins) {
@@ -175,6 +181,99 @@ object SteamRelayServer {
                     }
                 }
             }
+            route("/api/apps/{app}/leaderboards") {
+                post("/find") {
+                    call.steamCall(appId) {
+                        val body = call.receiveJson()
+                        val name = body.getValue("name").jsonPrimitive.content
+                        require(name.isNotEmpty()) { "no name" }
+                        val create = body["create"]?.jsonPrimitive?.booleanOrNull == true
+                        val found = leaderboards.find(appId, name, create, body.int("sortMethod"), body.int("displayType"))
+                        val json = buildJsonObject {
+                            put("found", found.id != 0)
+                            put("id", found.id)
+                            put("entryCount", found.entryCount)
+                            put("sortMethod", found.sortMethod)
+                            put("displayType", found.displayType)
+                        }
+                        Answer(json.toString(), if (found.id == 0) "no '$name'" else "'$name' is ${found.id}, ${found.entryCount} entries")
+                    }
+                }
+                post("/{id}/entries") {
+                    call.steamCall(appId) {
+                        val body = call.receiveJson()
+                        val users = body["users"]?.takeIf { it !is JsonNull }?.jsonArray.orEmpty().map { it.jsonPrimitive.content.toULong().toLong() }
+                        val answer = leaderboards.entries(
+                            appId,
+                            call.leaderboardId(),
+                            body.int("request"),
+                            body.int("start"),
+                            body.int("end"),
+                            users,
+                            me = body["me"]?.jsonPrimitive?.booleanOrNull == true,
+                        )
+                        val me = leaderboards.me()
+                        // the names come along, so the emulator doesn't have to ask for them
+                        val names = leaderboards.names(answer.rows.map { it.steamId })
+                        val json = buildJsonObject {
+                            put("entryCount", answer.entryCount)
+                            putJsonArray("entries") {
+                                answer.rows.forEach { row ->
+                                    add(
+                                        buildJsonObject {
+                                            put("steamId", row.steamId)
+                                            put("isMe", row.steamId == me)
+                                            put("rank", row.rank)
+                                            put("score", row.score)
+                                            putJsonArray("details") { row.details.forEach { add(it) } }
+                                            names[row.steamId]?.let { put("name", it) }
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                        Answer(json.toString(), "${answer.rows.size} of ${answer.entryCount} entries, ${names.size} names")
+                    }
+                }
+                post("/{id}/score") {
+                    call.steamCall(appId) {
+                        val body = call.receiveJson()
+                        val score = body.getValue("score").jsonPrimitive.int
+                        val details = body["details"]?.takeIf { it !is JsonNull }?.jsonArray.orEmpty().map { it.jsonPrimitive.int }
+                        val answer = leaderboards.setScore(appId, call.leaderboardId(), body.int("method"), score, details)
+                        val json = buildJsonObject {
+                            put("success", answer.success)
+                            put("scoreChanged", answer.changed)
+                            put("rankNew", answer.rankNew)
+                            put("rankPrevious", answer.rankPrevious)
+                            put("entryCount", answer.entryCount)
+                        }
+                        val outcome = when {
+                            !answer.success -> "refused"
+                            answer.changed -> "rank ${answer.rankPrevious} to ${answer.rankNew}"
+                            else -> "kept the old score"
+                        }
+                        Answer(json.toString(), "score $score, $outcome")
+                    }
+                }
+            }
+            post("/api/personas") {
+                call.steamCall(appId = null) {
+                    val ids = call.receiveJson().getValue("ids").jsonArray.map { it.jsonPrimitive.content.toULong().toLong() }
+                    val names = leaderboards.names(ids)
+                    val json = buildJsonArray {
+                        names.forEach { (id, name) ->
+                            add(
+                                buildJsonObject {
+                                    put("steamId", id)
+                                    put("name", name)
+                                },
+                            )
+                        }
+                    }
+                    Answer(json.toString(), "${names.size} of ${ids.size} names")
+                }
+            }
             route("/api/apps/{app}/inventory") {
                 get("/definitions") { call.steamCall(appId) { inventory.definitions(appId).let { Answer(it, "${it.length} characters") } } }
                 get("/items") { call.inventoryCall(appId) { inventory.items(appId) } }
@@ -210,6 +309,10 @@ object SteamRelayServer {
     }
 
     private suspend fun ApplicationCall.receiveJson(): JsonObject = Json.parseToJsonElement(receiveText()).jsonObject
+
+    private fun ApplicationCall.leaderboardId(): Int = parameters["id"].orEmpty().toInt()
+
+    private fun JsonObject.int(name: String): Int = get(name)?.jsonPrimitive?.intOrNull ?: 0
 
     private fun JsonObject.id(name: String): ULong = getValue(name).jsonPrimitive.content.toULong()
 
@@ -250,15 +353,17 @@ object SteamRelayServer {
     /**
      * 200 = Steam answered. Anything else means there is no answer, which the emulator reports to the game as a failure
      * and never as an empty inventory.
+     *
+     * [appId] is null for calls that aren't about a game.
      */
-    private suspend fun ApplicationCall.steamCall(appId: Int, block: suspend () -> Answer) {
+    private suspend fun ApplicationCall.steamCall(appId: Int?, block: suspend () -> Answer) {
         val started = System.nanoTime()
         fun took() = (System.nanoTime() - started) / 1_000_000
         suspend fun fail(status: HttpStatusCode, message: String?) {
             logCall(status, message ?: "failed", took())
             respondError(status, message)
         }
-        if (parameters["app"] != appId.toString()) return fail(HttpStatusCode.NotFound, "not the running game")
+        if (appId != null && parameters["app"] != appId.toString()) return fail(HttpStatusCode.NotFound, "not the running game")
         val answer = try {
             block()
         } catch (e: CancellationException) {
