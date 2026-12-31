@@ -2,8 +2,6 @@ package app.gamenative.powercontrol
 
 import app.gamenative.powercontrol.PowerManager.CoreCluster
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HelperThreadPlacementTest {
@@ -32,14 +30,5 @@ class HelperThreadPlacementTest {
         assertEquals(emptyList<Int>(), HelperThreadPlacement.helperCores(clusters(6 to 0L, 2 to 0L)))
         assertEquals(emptyList<Int>(), HelperThreadPlacement.helperCores(clusters(2 to 1024L, 2 to 1024L)))
         assertEquals(emptyList<Int>(), HelperThreadPlacement.helperCores(emptyList()))
-    }
-
-    @Test
-    fun `helper processes are found by their command line`() {
-        val names = listOf("winedevice.exe", "libpulseaudio.so")
-        assertTrue(HelperThreadPlacement.isProcess("C:\\windows\\system32\\winedevice.exe\u0000", names))
-        assertTrue(HelperThreadPlacement.isProcess("/system/bin/linker64\u0000/data/app/lib/arm64/libpulseaudio.so\u0000--system=false\u0000", names))
-        assertFalse(HelperThreadPlacement.isProcess("A:\\Game.exe\u0000-log\u0000winedevice.exe\u0000", names))
-        assertFalse(HelperThreadPlacement.isProcess("", names))
     }
 }

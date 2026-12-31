@@ -12,6 +12,7 @@ import com.winlator.xenvironment.XEnvironment;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -59,6 +60,9 @@ public class PulseAudioComponent extends EnvironmentComponent {
 
     private final ExecutorService singleThreadExecutor = Executors.newSingleThreadExecutor();
 
+    /** The server this component started. Only used on the executor's thread. */
+    private List<Integer> serverPids = Collections.emptyList();
+
     public PulseAudioComponent(UnixSocketConfig socketConfig, boolean lowLatency, boolean enableAudioInput, boolean enableAudioOutput) {
         this.socketConfig = socketConfig;
         this.lowLatency = lowLatency;
@@ -85,29 +89,21 @@ public class PulseAudioComponent extends EnvironmentComponent {
         return new File(getWorkingDir(context), "modules/" + PIPE_SOURCE_MODULE).isFile();
     }
 
-    private void killAllPulseAudioProcesses() {
-        List<ProcessHelper.ProcessInfo> allProcesses = ProcessHelper.listSubProcesses();
-        List<Integer> pulsePids = new ArrayList<>();
+    private static List<Integer> findServers() {
+        return ProcessHelper.findPids(Collections.singletonList("libpulseaudio.so"));
+    }
 
-        for (ProcessHelper.ProcessInfo info : allProcesses) {
-            if (info.name.contains("libpulseaudio.so")) {
-                pulsePids.add(info.pid);
-            }
+    private void kill(List<Integer> pids) {
+        if (pids.isEmpty()) return;
+        Timber.tag("PulseAudioComponent").w("Killing %d pulseaudio process(es): %s", pids.size(), pids);
+        for (int pid : pids) {
+            ProcessHelper.killProcess(pid);
         }
 
-        if (!pulsePids.isEmpty()) {
-            Timber.tag("PulseAudioComponent").w("Found %d pulseaudio process(es), killing: %s",
-                pulsePids.size(), pulsePids.toString());
-
-            for (int pid : pulsePids) {
-                ProcessHelper.killProcess(pid);
-            }
-
-            try {
-                Thread.sleep(200);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
+        try {
+            Thread.sleep(200);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
     }
 
@@ -123,8 +119,10 @@ public class PulseAudioComponent extends EnvironmentComponent {
     public void start() {
         execute("start", () -> {
             Timber.tag("PulseAudioComponent").d("Starting...");
-            killAllPulseAudioProcesses();
+            // Also ends servers an earlier session left behind.
+            kill(findServers());
             startPulseAudio();
+            serverPids = findServers();
             isPaused.set(false);
         });
     }
@@ -133,7 +131,11 @@ public class PulseAudioComponent extends EnvironmentComponent {
     public void stop() {
         execute("stop", () -> {
             Timber.tag("PulseAudioComponent").d("Stopping...");
-            killAllPulseAudioProcesses();
+            // Only this session's server: a new session may have started its own by now.
+            List<Integer> running = findServers();
+            running.retainAll(serverPids);
+            kill(running);
+            serverPids = Collections.emptyList();
             isPaused.set(false);
             Timber.tag("PulseAudioComponent").d("Stopped PulseAudio server");
         });
