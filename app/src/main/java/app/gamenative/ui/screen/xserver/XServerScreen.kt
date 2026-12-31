@@ -4828,7 +4828,8 @@ private fun setupXEnvironment(
         if (!container.isLaunchRealSteam && !container.isLaunchBionicSteam) envVars.put("PROTON_DISABLE_LSTEAMCLIENT", "1")
         // Only the Steam emulator uses it: the real client has its own connection to Steam.
         if (container.isSteamRelay && gameSource == GameSource.STEAM && !bootToContainer && !testGraphics && !offline &&
-            !container.isSteamOfflineMode && !container.isLaunchRealSteam && !container.isLaunchBionicSteam
+            !container.isSteamOfflineMode && !container.isLaunchRealSteam && !container.isLaunchBionicSteam &&
+            !container.isUseLegacyDRM // a different emulator, SteamRelayDlls aren't used there
         ) {
             SteamRelayServer.start(ContainerUtils.extractGameIdFromContainerId(appId), cancelled = launchCancel::get)
                 ?.env()?.forEach { (name, value) -> envVars.put(name, value) }

@@ -20,6 +20,7 @@ import app.gamenative.launch.BaseAppResolver
 import app.gamenative.service.SteamService
 import app.gamenative.service.SteamService.Companion.getAppDirName
 import app.gamenative.service.SteamService.Companion.getAppInfoOf
+import app.gamenative.steamrelay.SteamRelayDlls
 import app.gamenative.ui.STEAM_EMULATOR_ARCHIVE
 import app.gamenative.ui.component.TIMEOUT_SHOW_OFFLINE_OPTION_SECONDS
 import app.gamenative.workshop.compatibility.SlayTheSpireModTheSpireCompatibility
@@ -382,12 +383,15 @@ object SteamUtils {
         val steamRootDir = File(container.getRootDir(), ".wine/drive_c/Program Files (x86)/Steam")
 
         val archiveMarker = File(steamRootDir, ".gamenative_coldclient")
-        if (MarkerUtils.hasMarker(appDirPath, Marker.STEAM_COLDCLIENT_USED) && File(steamRootDir, "steamclient_loader_x64.exe").exists() &&
+        val relayAction = SteamRelayDlls.actionFor(container.isSteamRelay, steamRootDir)
+        if (relayAction != SteamRelayDlls.Action.RESTORE &&
+            MarkerUtils.hasMarker(appDirPath, Marker.STEAM_COLDCLIENT_USED) && File(steamRootDir, "steamclient_loader_x64.exe").exists() &&
             archiveMarker.exists() && archiveMarker.readText().trim() == STEAM_EMULATOR_ARCHIVE
         ) {
             val settingsDir = File(steamRootDir, "steam_settings").toPath()
             syncSteamInputActionSets(container, steamAppId, settingsDir)
             updateBaseAppPaths(settingsDir, container)
+            if (relayAction == SteamRelayDlls.Action.INSTALL) SteamRelayDlls.install(context, steamRootDir)
             return
         }
         MarkerUtils.removeMarker(appDirPath, Marker.STEAM_DLL_REPLACED)
@@ -411,6 +415,8 @@ object SteamUtils {
             imageFs.getRootDir(),
         )
         archiveMarker.writeText(STEAM_EMULATOR_ARCHIVE)
+        SteamRelayDlls.onRestored(steamRootDir)
+        if (container.isSteamRelay) SteamRelayDlls.install(context, steamRootDir)
         putBackSteamDlls(appDirPath)
         restoreUnpackedExecutable(context, steamAppId)
 
