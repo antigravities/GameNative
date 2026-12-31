@@ -1139,6 +1139,9 @@ object BestConfigService {
                 if (filteredJson.has("launchRealSteam") && !filteredJson.isNull("launchRealSteam")) {
                     resultMap["launchRealSteam"] = filteredJson.optBoolean("launchRealSteam", false)
                 }
+                if (filteredJson.has("steamRelay") && !filteredJson.isNull("steamRelay")) {
+                    resultMap["steamRelay"] = filteredJson.optBoolean("steamRelay", false)
+                }
                 if (filteredJson.has("steamOfflineMode") && !filteredJson.isNull("steamOfflineMode")) {
                     resultMap["steamOfflineMode"] = filteredJson.optBoolean("steamOfflineMode", PrefManager.steamOfflineMode)
                 }

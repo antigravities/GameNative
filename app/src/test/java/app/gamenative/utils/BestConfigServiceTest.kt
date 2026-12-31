@@ -418,6 +418,28 @@ class BestConfigServiceTest {
     }
 
     @Test
+    fun testImportedConfigSetsSteamRelay() = runBlocking {
+        suspend fun relayAfterImport(steamRelay: String, current: Boolean): Boolean {
+            val parsed = BestConfigService.parseConfigResult(
+                context,
+                Json.parseToJsonElement(
+                    """{"dxwrapper":"dxvk","dxwrapperConfig":"version=1.10.3","containerVariant":"bionic",""" +
+                        """"wineVersion":"proton-9.0-arm64ec"$steamRelay}""",
+                ).jsonObject,
+                "exact_gpu_match",
+                true,
+            )
+            return ContainerUtils.applyBestConfigMapToContainerData(ContainerData(steamRelay = current), parsed.config).steamRelay
+        }
+
+        assertTrue(relayAfterImport(""","steamRelay":true""", current = false))
+        assertFalse(relayAfterImport(""","steamRelay":false""", current = true))
+        // a config from before the setting existed leaves it alone
+        assertTrue(relayAfterImport("", current = true))
+        assertFalse(relayAfterImport("", current = false))
+    }
+
+    @Test
     fun testExternalConfigDropsRedistComponentsItTurnsOff() = runBlocking {
         val configJson = Json.parseToJsonElement(
             """
