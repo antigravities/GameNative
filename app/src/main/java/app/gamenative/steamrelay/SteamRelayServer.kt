@@ -35,7 +35,7 @@ import timber.log.Timber
 
 /**
  * Lets the Steam emulator inside Wine make some Steam calls on the real account: our gbe_fork build sends them here,
- * and [SteamInventoryRelay] asks Steam over the app's login.
+ * and [SteamInventoryRelay] and [SteamTicketRelay] ask Steam over the app's login.
  *
  * Runs only while a game that opted in is running, on 127.0.0.1, with a new key for every launch, and only answers for
  * that game. The paths are the same as classic-steam-hub's, so the emulator doesn't need to know which one it talks to.
@@ -46,14 +46,14 @@ object SteamRelayServer {
     private const val KEY_HEADER = "X-Hub-Key"
 
     /** What this server can do. The emulator asks once and keeps its normal emulation for everything that isn't listed. */
-    private val FEATURES = listOf("inventory")
+    private val FEATURES = listOf("inventory", "session-tickets", "webapi-tickets", "encrypted-tickets")
 
     /** What the emulator needs to find the server. */
     data class Session(val url: String, val key: String) {
         fun env(): Map<String, String> = mapOf("GBE_CLASSIC_HUB_URL" to url, "GBE_CLASSIC_HUB_KEY" to key)
     }
 
-    private class Running(val server: EmbeddedServer<*, *>, val relay: SteamInventoryRelay)
+    private class Running(val server: EmbeddedServer<*, *>, val inventory: SteamInventoryRelay, val tickets: SteamTicketRelay)
 
     private var running: Running? = null // guarded by this object's lock, which is never held while waiting
 
@@ -66,14 +66,15 @@ object SteamRelayServer {
      */
     fun start(
         appId: Int,
-        relay: SteamInventoryRelay = SteamInventoryRelay(JavaSteamInventoryApi()),
+        inventory: SteamInventoryRelay = SteamInventoryRelay(JavaSteamInventoryApi()),
+        tickets: SteamTicketRelay = SteamTicketRelay(JavaSteamTicketApi()),
         cancelled: () -> Boolean = { false },
     ): Session? {
         stop(unless = cancelled)
         if (cancelled()) return null
 
         val key = ByteArray(32).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
-        val server = embeddedServer(CIO, port = 0, host = HOST) { relayModule(appId, key, relay) }
+        val server = embeddedServer(CIO, port = 0, host = HOST) { relayModule(appId, key, inventory, tickets) }
         val port = try {
             server.start(wait = false)
             runBlocking { withTimeout(5_000) { server.engine.resolvedConnectors().first().port } }
@@ -84,7 +85,7 @@ object SteamRelayServer {
         }
 
         val published = synchronized(this) {
-            if (cancelled()) false else true.also { running = Running(server, relay) }
+            if (cancelled()) false else true.also { running = Running(server, inventory, tickets) }
         }
         if (!published) {
             stopInBackground(server)
@@ -103,16 +104,22 @@ object SteamRelayServer {
         val stopped = synchronized(this) {
             if (unless()) null else running.also { running = null }
         } ?: return
-        stopped.relay.close()
-        stopInBackground(stopped.server)
+        stopped.inventory.close()
+        stopInBackground(stopped.server, stopped.tickets)
     }
 
     // Stopping waits for open calls, and exiting a game happens on the main thread.
-    private fun stopInBackground(server: EmbeddedServer<*, *>) {
-        Thread({ runCatching { server.stop(500, 2_000) } }, "steam-relay-stop").start()
+    private fun stopInBackground(server: EmbeddedServer<*, *>, tickets: SteamTicketRelay? = null) {
+        Thread(
+            {
+                tickets?.close()
+                runCatching { server.stop(500, 2_000) }
+            },
+            "steam-relay-stop",
+        ).start()
     }
 
-    internal fun Application.relayModule(appId: Int, key: String, relay: SteamInventoryRelay) {
+    internal fun Application.relayModule(appId: Int, key: String, inventory: SteamInventoryRelay, tickets: SteamTicketRelay) {
         intercept(ApplicationCallPipeline.Plugins) {
             val given = call.request.headers[KEY_HEADER].orEmpty()
             if (!MessageDigest.isEqual(given.toByteArray(), key.toByteArray())) {
@@ -124,11 +131,34 @@ object SteamRelayServer {
             get("/api/capabilities") {
                 call.respondJson(buildJsonObject { putJsonArray("features") { FEATURES.forEach { add(it) } } }.toString())
             }
+            route("/api/apps/{app}") {
+                post("/session-ticket") { call.ticketCall(appId) { tickets.session(appId) } }
+                post("/webapi-ticket") {
+                    call.ticketCall(appId) { tickets.webApi(appId, call.receiveJson()["identity"]?.jsonPrimitive?.content.orEmpty()) }
+                }
+                listOf("session-ticket", "webapi-ticket").forEach { kind ->
+                    post("/$kind/{id}/cancel") {
+                        call.steamCall(appId) {
+                            tickets.cancel(call.parameters["id"].orEmpty().toInt())
+                            "{}"
+                        }
+                    }
+                }
+                post("/encrypted-ticket") {
+                    call.steamCall(appId) {
+                        val answer = tickets.encrypted(appId, fromHex(call.receiveJson()["userData"]?.jsonPrimitive?.content.orEmpty()))
+                        buildJsonObject {
+                            put("result", answer.result)
+                            put("ticket", toHex(answer.ticket ?: ByteArray(0)))
+                        }.toString()
+                    }
+                }
+            }
             route("/api/apps/{app}/inventory") {
-                get("/definitions") { call.steamCall(appId) { relay.definitions(appId) } }
-                get("/items") { call.inventoryCall(appId) { relay.items(appId) } }
+                get("/definitions") { call.steamCall(appId) { inventory.definitions(appId) } }
+                get("/items") { call.inventoryCall(appId) { inventory.items(appId) } }
                 post("/drops/{generator}") {
-                    call.inventoryCall(appId) { relay.claimDrop(appId, call.parameters["generator"].orEmpty().toULong()) }
+                    call.inventoryCall(appId) { inventory.claimDrop(appId, call.parameters["generator"].orEmpty().toULong()) }
                 }
                 post("/exchange") {
                     call.inventoryCall(appId) {
@@ -138,20 +168,20 @@ object SteamRelayServer {
                         require(output.quantity() == 1) { "one item per exchange" }
                         val materials = body.getValue("destroy").jsonArray.map { it.jsonObject.itemUse("itemId") }
                         require(materials.isNotEmpty()) { "nothing to exchange" }
-                        relay.exchange(appId, output.id("itemDef"), materials)
+                        inventory.exchange(appId, output.id("itemDef"), materials)
                     }
                 }
-                post("/consume") { call.inventoryCall(appId) { relay.consume(appId, call.receiveJson().itemUse("itemId")) } }
+                post("/consume") { call.inventoryCall(appId) { inventory.consume(appId, call.receiveJson().itemUse("itemId")) } }
                 post("/transfer") {
                     call.inventoryCall(appId) {
                         val body = call.receiveJson()
                         val dest = body["dest"]?.takeIf { it !is JsonNull }?.jsonPrimitive?.content?.toULong()
-                        relay.transfer(appId, body.itemUse("source"), dest)
+                        inventory.transfer(appId, body.itemUse("source"), dest)
                     }
                 }
                 post("/promo") {
                     call.inventoryCall(appId) {
-                        relay.promo(appId, call.receiveJson().getValue("itemDefs").jsonArray.map { it.jsonPrimitive.content.toULong() })
+                        inventory.promo(appId, call.receiveJson().getValue("itemDefs").jsonArray.map { it.jsonPrimitive.content.toULong() })
                     }
                 }
             }
@@ -167,6 +197,21 @@ object SteamRelayServer {
     private fun JsonObject.itemUse(idName: String): ItemUse {
         require(quantity() > 0) { "quantity must be positive" }
         return ItemUse(id(idName), quantity())
+    }
+
+    private fun toHex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it) }
+
+    private fun fromHex(hex: String): ByteArray {
+        require(hex.length % 2 == 0) { "not hex" }
+        return ByteArray(hex.length / 2) { hex.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
+    }
+
+    private suspend fun ApplicationCall.ticketCall(appId: Int, block: suspend () -> Pair<Int, ByteArray>) = steamCall(appId) {
+        val (id, ticket) = block()
+        buildJsonObject {
+            put("id", id)
+            put("ticket", toHex(ticket))
+        }.toString()
     }
 
     private suspend fun ApplicationCall.inventoryCall(appId: Int, block: suspend () -> InventoryReply) = steamCall(appId) {
