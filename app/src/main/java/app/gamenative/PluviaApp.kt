@@ -345,6 +345,8 @@ class PluviaApp : SplitCompatApplication() {
                 .onFailure { Timber.e(it, "shutdownEnvironment: radialMenuCoordinator.detach") }
             runCatching { env?.stopEnvironmentComponents() }
                 .onFailure { Timber.e(it, "shutdownEnvironment: stopEnvironmentComponents") }
+            runCatching { app.gamenative.steamrelay.SteamRelayServer.stop() }
+                .onFailure { Timber.e(it, "shutdownEnvironment: SteamRelayServer.stop") }
 
             // Stop performance driver
             PowerManager.stop()
