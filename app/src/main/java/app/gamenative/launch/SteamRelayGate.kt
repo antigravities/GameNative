@@ -7,9 +7,11 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.res.stringResource
+import app.gamenative.BuildConfig
 import app.gamenative.R
 import app.gamenative.data.GameSource
 import app.gamenative.ui.component.dialog.MessageDialog
+import app.gamenative.ui.screen.minimal.MinUiMessageDialog
 import app.gamenative.utils.ContainerUtils
 import com.winlator.container.Container
 import com.winlator.container.ContainerManager
@@ -78,16 +80,32 @@ object SteamRelayGate {
     fun Prompt() {
         val current = request ?: return
         key(current) {
-            MessageDialog(
-                visible = true,
-                title = stringResource(R.string.steam_relay_warning_title),
-                message = stringResource(R.string.steam_relay_warning_message, current.gameName),
-                confirmBtnText = stringResource(R.string.run_app),
-                dismissBtnText = stringResource(R.string.cancel),
-                onConfirmClick = { current.result.complete(true) },
-                onDismissClick = { current.result.complete(false) },
-                onDismissRequest = { current.result.complete(false) },
-            )
+            val title = stringResource(R.string.steam_relay_warning_title)
+            val message = stringResource(R.string.steam_relay_warning_message, current.gameName)
+            val play = stringResource(R.string.run_app)
+            val answer: (Boolean) -> Unit = { current.result.complete(it) }
+            if (BuildConfig.MINIMAL_UI) {
+                MinUiMessageDialog(
+                    visible = true,
+                    title = title,
+                    message = message,
+                    confirmBtnText = play,
+                    onConfirmClick = { answer(true) },
+                    // no dismiss button: it would go on X, and B already cancels
+                    onDismissRequest = { answer(false) },
+                )
+            } else {
+                MessageDialog(
+                    visible = true,
+                    title = title,
+                    message = message,
+                    confirmBtnText = play,
+                    dismissBtnText = stringResource(R.string.cancel),
+                    onConfirmClick = { answer(true) },
+                    onDismissClick = { answer(false) },
+                    onDismissRequest = { answer(false) },
+                )
+            }
         }
     }
 }
