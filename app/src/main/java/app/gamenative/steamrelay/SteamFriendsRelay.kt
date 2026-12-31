@@ -3,10 +3,12 @@ package app.gamenative.steamrelay
 import app.gamenative.Constants
 import app.gamenative.service.SteamService
 import app.gamenative.utils.Net
+import `in`.dragonbra.javasteam.enums.EClientPersonaStateFlag
 import `in`.dragonbra.javasteam.enums.EFriendRelationship
 import `in`.dragonbra.javasteam.steam.handlers.steamfriends.SteamFriends
 import `in`.dragonbra.javasteam.types.SteamID
 import java.io.IOException
+import java.util.EnumSet
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -76,13 +78,21 @@ class JavaSteamFriendsApi : SteamFriendsApi {
 
     override fun me(): Long = client().steamID?.convertToUInt64() ?: throw NoSteamAnswerException("not logged in to Steam")
 
+    /** The [SteamService.friendsListVersion] that [requestGames] was done for. */
+    @Volatile
+    private var gamesRequestedFor: Int? = null
+
     override fun friends(): List<RelayFriend>? {
         val handler = handler()
-        // Groups come in the same message, so an account with groups but no friends is told apart from no answer yet.
-        if (handler.friendsList.isEmpty() && handler.clanList.isEmpty()) return null
-        return handler.friendsList.toList()
+        val version = SteamService.friendsListVersion ?: return null
+        val friends = handler.friendsList.toList()
             // it has open requests and blocked accounts too
             .filter { it.isIndividualAccount && handler.getFriendRelationship(it) == EFriendRelationship.Friend }
+        if (gamesRequestedFor != version) {
+            gamesRequestedFor = version
+            if (friends.isNotEmpty()) requestGames(handler, friends)
+        }
+        return friends
             .map {
                 RelayFriend(
                     steamId = it.convertToUInt64(),
@@ -93,6 +103,13 @@ class JavaSteamFriendsApi : SteamFriendsApi {
                 )
             }
     }
+
+    /**
+     * JavaSteam asks about every friend by itself, but not for the game they're in. The answers come in later and end up in
+     * its list, so the emulator gets them the next time it reads the list.
+     */
+    private fun requestGames(handler: SteamFriends, friends: List<SteamID>) =
+        handler.requestFriendInfo(friends, EClientPersonaStateFlag.code(PERSONA_FLAGS))
 
     override fun avatarHash(steamId: Long): String? = handler().getFriendAvatar(SteamID(steamId))?.let(::hash)
 
@@ -117,5 +134,13 @@ class JavaSteamFriendsApi : SteamFriendsApi {
     private companion object {
         // The emulator gives up after 15 s, and waiting for the hash comes on top.
         const val DOWNLOAD_TIMEOUT_S = 10L
+
+        val PERSONA_FLAGS: EnumSet<EClientPersonaStateFlag> = EnumSet.of(
+            EClientPersonaStateFlag.Status,
+            EClientPersonaStateFlag.PlayerName,
+            EClientPersonaStateFlag.Presence,
+            EClientPersonaStateFlag.GameExtraInfo,
+            EClientPersonaStateFlag.GameDataBlob,
+        )
     }
 }
