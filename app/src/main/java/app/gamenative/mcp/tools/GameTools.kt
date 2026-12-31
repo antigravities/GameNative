@@ -57,7 +57,8 @@ fun Server.registerGameTools(context: Context) {
         title = "Get container config",
         description = "Returns the full configuration of one Wine container: the parsed contents of " +
             "its .container file (graphics driver, DXVK/VKD3D, Box64, env vars, screen size, " +
-            "extraData, etc.) plus its root directory.",
+            "extraData, etc.) plus its root directory. Settings the file doesn't have yet are included " +
+            "with the value the app uses for them.",
         inputSchema = ToolSchema(
             properties = buildJsonObject {
                 putJsonObject("containerId") {
@@ -77,7 +78,7 @@ fun Server.registerGameTools(context: Context) {
                 ?: return@runTool toolError("No container with id '$containerId'")
             val configFile = container.configFile
             if (!configFile.isFile) return@runTool toolError("Container '$containerId' has no .container file")
-            val config = runCatching { Json.parseToJsonElement(configFile.readText()) }.getOrElse {
+            val config = runCatching { readFullConfig(container) }.getOrElse {
                 return@runTool toolError("Container '$containerId' config is not valid JSON: ${it.message}")
             }
             buildJsonObject {
