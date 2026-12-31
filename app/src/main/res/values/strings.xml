@@ -1005,7 +1005,7 @@
     <string name="steam_relay">Steam Relay (Experimental)</string>
     <string name="steam_relay_warning_title">Steam Relay Is On</string>
     <string name="steam_relay_warning_message">This experimental feature allows %s to access your real Steam account like it would in a regular Steam client. For example, inventory actions you perform in-game, such as picking up, crafting, or using items, are reflected on your account as if you played the game on a real PC with a real Steam client. You can turn Steam Relay off in the game\'s container settings, on the General tab.</string>
-    <string name="steam_relay_description">Lets games use some Steam features on your real account, like item drops and signing in to their servers, without the Steam client. Items a game uses up are gone from your account.</string>
+    <string name="steam_relay_description">Lets games use some Steam features on your real account, like item drops, leaderboards, your friends list and signing in to their servers, without the Steam client. Items a game uses up are gone from your account.</string>
     <string name="achievement_unlocked">Achievement Unlocked</string>
     <string name="settings_achievement_notification_position">Achievement Notification Position</string>
     <string name="achievement_position_top_left">Top Left</string>

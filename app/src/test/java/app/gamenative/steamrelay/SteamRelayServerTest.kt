@@ -115,7 +115,26 @@ class SteamRelayServerTest {
         override fun name(steamId: Long) = names[steamId]
     }
 
+    private class FakeFriends : SteamFriendsApi {
+        val log = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val hashes = java.util.concurrent.ConcurrentHashMap(mapOf(ME to "aa11", STRANGER to ""))
+        var list: List<RelayFriend>? = listOf(
+            RelayFriend(STRANGER, "Änne", 3, 16843352848509960192uL, "aa11"),
+            RelayFriend(SILENT, "Bob", 0, 0uL, ""),
+        )
+
+        override fun me() = ME
+        override fun friends() = list
+        override fun avatarHash(steamId: Long) = hashes[steamId]
+        override fun requestInfo(steamId: Long) {
+            log += "info $steamId"
+            if (steamId != SILENT) hashes[steamId] = "bb22"
+        }
+        override suspend fun download(avatarHash: String) = byteArrayOf(-1, -40, 7).also { log += "download $avatarHash" }
+    }
+
     private val steam = FakeSteam()
+    private val friends = FakeFriends()
     private val boards = FakeLeaderboards()
     private val tickets = FakeTickets()
     private val logFile = java.io.File.createTempFile("steam_relay", ".log")
@@ -124,7 +143,7 @@ class SteamRelayServerTest {
     @Before
     fun start() {
         session = SteamRelayServer.start(APP, SteamInventoryRelay(steam, checkDelayMs = 1), SteamTicketRelay(tickets, limitRetryMs = 1, limitRetries = 2),
-            SteamLeaderboardRelay(boards, nameWaitMs = 200), SteamRelayLog(logFile))!!
+            SteamLeaderboardRelay(boards, nameWaitMs = 200), SteamFriendsRelay(friends, infoWaitMs = 200), SteamRelayLog(logFile))!!
     }
 
     @After
@@ -190,7 +209,7 @@ class SteamRelayServerTest {
     @Test
     fun `says what it does`() {
         assertEquals(
-            listOf("inventory", "session-tickets", "webapi-tickets", "encrypted-tickets", "leaderboards", "personas"),
+            listOf("inventory", "session-tickets", "webapi-tickets", "encrypted-tickets", "leaderboards", "personas", "friends"),
             json(request("/api/capabilities")).getValue("features").jsonArray.map { it.jsonPrimitive.content },
         )
     }
@@ -294,6 +313,44 @@ class SteamRelayServerTest {
         val details = listOf(1, -2, Int.MAX_VALUE)
         assertEquals(details, LeaderboardHandler.unpackDetails(LeaderboardHandler.packDetails(details)))
         assertTrue(LeaderboardHandler.unpackDetails(LeaderboardHandler.packDetails(emptyList())).isEmpty())
+    }
+
+    @Test
+    fun `the friends list says who is online and in what`() {
+        val fields = listOf("steamId", "name", "state", "gameId", "avatar")
+        val list = json(request("/api/friends")).getValue("friends").jsonArray.map { it.jsonObject }
+        assertEquals("$STRANGER Änne 3 16843352848509960192 aa11", fields.joinToString(" ") { list[0].text(it) })
+        assertEquals("$SILENT Bob 0 0 ", fields.joinToString(" ") { list[1].text(it) })
+        assertEquals(401, request("/api/friends", key = "nope").first)
+    }
+
+    @Test
+    fun `a friends list that isn't there yet is not an empty one`() {
+        friends.list = null
+        assertEquals(503, request("/api/friends").first)
+        friends.list = emptyList()
+        assertEquals("""{"friends":[]}""", request("/api/friends").second)
+    }
+
+    @Test
+    fun `reading the friends list again and again is logged once`() {
+        repeat(3) { request("/api/friends") }
+        friends.list = emptyList()
+        repeat(2) { request("/api/friends") }
+        val lines = logFile.readLines().filter { "/api/friends" in it }
+        assertEquals(lines.toString(), listOf("2 friends", "0 friends"), lines.map { it.substringAfterLast(", ") })
+    }
+
+    @Test
+    fun `pictures of anyone`() {
+        val picture = URL(session.url + "/api/avatars/me").openConnection().apply { setRequestProperty("X-Hub-Key", session.key) }
+        assertEquals(listOf<Byte>(-1, -40, 7), picture.getInputStream().use { it.readBytes() }.toList())
+        assertEquals("image/jpeg", picture.contentType)
+        assertEquals(404, request("/api/avatars/$STRANGER").first) // no picture
+        assertEquals(200, request("/api/avatars/${STRANGER + 100}").first) // Steam is asked first
+        assertEquals(503, request("/api/avatars/$SILENT").first)
+        assertEquals(listOf("download aa11", "info ${STRANGER + 100}", "download bb22", "info $SILENT"), friends.log)
+        listOf("0", "x", "-1", "103582791429521412").forEach { assertEquals(it, 400, request("/api/avatars/$it").first) }
     }
 
     @Test
