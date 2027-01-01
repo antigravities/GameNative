@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 
@@ -45,6 +46,12 @@ object MinimalCollectionSelection {
         PrefManager.minimalCollectionId = ""
         PrefManager.minimalCollectionName = ""
         _selectedId.value = ""
+    }
+
+    /** Whether the selected collection has [appId]; false while the collection is unknown. */
+    suspend fun contains(appId: Int): Boolean {
+        ensureLoaded()
+        return selectedAppIds.first()?.contains(appId) == true
     }
 
     /** Load collections from the persisted snapshot if nothing has populated the repository yet. */
