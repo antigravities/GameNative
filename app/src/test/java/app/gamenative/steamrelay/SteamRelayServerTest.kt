@@ -3,6 +3,7 @@ package app.gamenative.steamrelay
 import app.gamenative.service.handler.LeaderboardHandler
 import com.winlator.core.envvars.EnvVarRedaction
 import com.winlator.core.envvars.EnvVars
+import `in`.dragonbra.javasteam.types.KeyValue
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlinx.coroutines.CompletableDeferred
@@ -133,7 +134,52 @@ class SteamRelayServerTest {
         override suspend fun download(avatarHash: String) = byteArrayOf(-1, -40, 7).also { log += "download $avatarHash" }
     }
 
+    private class FakeUserStats : SteamUserStatsApi {
+        val log = java.util.Collections.synchronizedList(mutableListOf<String>())
+        var schemaForOthers = true
+        val schema = KeyValue("480").apply {
+            children.add(
+                KeyValue("stats").apply {
+                    children.add(stat("1", "INT", "Wins", default = "5"))
+                    children.add(stat("2", "2", "Distance", default = "1.5"))
+                    children.add(stat("3", "1", "Debt"))
+                    children.add(
+                        stat("4", "4", null).apply {
+                            children.add(
+                                KeyValue("bits").apply {
+                                    listOf("0" to "FIRST", "1" to "SECOND", "31" to "LAST").forEach { (bit, name) ->
+                                        children.add(KeyValue(bit).apply { children.add(KeyValue("name", name)) })
+                                    }
+                                },
+                            )
+                        },
+                    )
+                },
+            )
+        }
+
+        private fun stat(id: String, type: String, name: String?, default: String? = null) = KeyValue(id).apply {
+            children.add(KeyValue("type", type))
+            name?.let { children.add(KeyValue("name", it)) }
+            default?.let { children.add(KeyValue("default", it)) }
+        }
+
+        override fun me() = ME
+        override suspend fun stats(appId: Int, steamId: Long): RawPlayerStats {
+            log += "stats $steamId"
+            if (steamId == SILENT) return RawPlayerStats(2, null, emptyMap(), emptyMap())
+            return RawPlayerStats(
+                1,
+                schema.takeIf { schemaForOthers || steamId == ME },
+                mapOf(3 to -7, 4 to (1 or (1 shl 31))),
+                mapOf(4 to listOf(1700000000)),
+            )
+        }
+        override suspend fun playerCount(appId: Int) = PlayerCount(1, 109).also { log += "count $appId" }
+    }
+
     private val steam = FakeSteam()
+    private val userStats = FakeUserStats()
     private val friends = FakeFriends()
     private val boards = FakeLeaderboards()
     private val tickets = FakeTickets()
@@ -143,7 +189,7 @@ class SteamRelayServerTest {
     @Before
     fun start() {
         session = SteamRelayServer.start(APP, SteamInventoryRelay(steam, checkDelayMs = 1), SteamTicketRelay(tickets, limitRetryMs = 1, limitRetries = 2),
-            SteamLeaderboardRelay(boards, nameWaitMs = 200), SteamFriendsRelay(friends, infoWaitMs = 200), SteamRelayLog(logFile))!!
+            SteamLeaderboardRelay(boards, nameWaitMs = 200), SteamFriendsRelay(friends, infoWaitMs = 200), SteamUserStatsRelay(userStats), SteamRelayLog(logFile))!!
     }
 
     @After
@@ -209,7 +255,8 @@ class SteamRelayServerTest {
     @Test
     fun `says what it does`() {
         assertEquals(
-            listOf("inventory", "session-tickets", "webapi-tickets", "encrypted-tickets", "leaderboards", "personas", "friends"),
+            listOf("inventory", "session-tickets", "webapi-tickets", "encrypted-tickets", "leaderboards", "personas", "friends",
+                "user-stats", "current-players"),
             json(request("/api/capabilities")).getValue("features").jsonArray.map { it.jsonPrimitive.content },
         )
     }
@@ -351,6 +398,40 @@ class SteamRelayServerTest {
         assertEquals(503, request("/api/avatars/$SILENT").first)
         assertEquals(listOf("download aa11", "info ${STRANGER + 100}", "download bb22", "info $SILENT"), friends.log)
         listOf("0", "x", "-1", "103582791429521412").forEach { assertEquals(it, 400, request("/api/avatars/$it").first) }
+    }
+
+    @Test
+    fun `other players' stats have names, defaults and unlock times`() {
+        val stats = json(request("/api/apps/$APP/users/$STRANGER/stats"))
+        assertEquals(1, stats.result())
+        assertEquals(
+            listOf("Wins 1 5", "Distance 2 ${1.5f.toRawBits()}", "Debt 1 4294967289"),
+            stats.getValue("stats").jsonArray.map { it.jsonObject }.map { "${it.text("name")} ${it.text("type")} ${it.text("raw")}" },
+        )
+        assertEquals(
+            listOf("FIRST 1700000000", "LAST 0"),
+            stats.getValue("achievements").jsonArray.map { it.jsonObject }.map { "${it.text("name")} ${it.text("time")}" },
+        )
+        assertEquals(listOf("stats $STRANGER"), userStats.log)
+    }
+
+    @Test
+    fun `the schema comes from the account if it's missing`() {
+        userStats.schemaForOthers = false
+        assertEquals(3, json(request("/api/apps/$APP/users/$STRANGER/stats")).getValue("stats").jsonArray.size)
+        assertEquals(listOf("stats $STRANGER", "stats $ME"), userStats.log)
+    }
+
+    @Test
+    fun `a private profile is steam's answer, not an error`() {
+        assertEquals("""{"result":2,"stats":[],"achievements":[]}""", request("/api/apps/$APP/users/$SILENT/stats").second)
+        listOf("0", "x", "me").forEach { assertEquals(it, 400, request("/api/apps/$APP/users/$it/stats").first) }
+        assertEquals(404, request("/api/apps/480/users/$STRANGER/stats").first)
+    }
+
+    @Test
+    fun `the player count is steam's`() {
+        assertEquals("""{"result":1,"players":109}""", request("/api/apps/$APP/players").second)
     }
 
     @Test
