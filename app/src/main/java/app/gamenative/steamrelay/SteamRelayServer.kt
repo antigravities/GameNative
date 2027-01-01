@@ -41,8 +41,8 @@ import timber.log.Timber
 
 /**
  * Lets the Steam emulator inside Wine make some Steam calls on the real account: our gbe_fork build sends them here,
- * and [SteamInventoryRelay], [SteamTicketRelay], [SteamLeaderboardRelay] and [SteamFriendsRelay] ask Steam over the app's
- * login.
+ * and [SteamInventoryRelay], [SteamTicketRelay], [SteamLeaderboardRelay], [SteamFriendsRelay] and [SteamUserStatsRelay] ask
+ * Steam over the app's login.
  *
  * Runs only while a game that opted in is running, on 127.0.0.1, with a new key for every launch, and only answers for
  * that game. The paths are the same as classic-steam-hub's, so the emulator doesn't need to know which one it talks to.
@@ -53,8 +53,10 @@ object SteamRelayServer {
     private const val KEY_HEADER = "X-Hub-Key"
 
     /** What this server can do. The emulator asks once and keeps its normal emulation for everything that isn't listed. */
-    private val FEATURES =
-        listOf("inventory", "session-tickets", "webapi-tickets", "encrypted-tickets", "leaderboards", "personas", "friends")
+    private val FEATURES = listOf(
+        "inventory", "session-tickets", "webapi-tickets", "encrypted-tickets", "leaderboards", "personas", "friends",
+        "user-stats", "current-players",
+    )
 
     /** What the emulator needs to find the server. */
     data class Session(val url: String, val key: String) {
@@ -86,6 +88,7 @@ object SteamRelayServer {
         tickets: SteamTicketRelay = SteamTicketRelay(JavaSteamTicketApi()),
         leaderboards: SteamLeaderboardRelay = SteamLeaderboardRelay(JavaSteamLeaderboardApi()),
         friends: SteamFriendsRelay = SteamFriendsRelay(JavaSteamFriendsApi()),
+        userStats: SteamUserStatsRelay = SteamUserStatsRelay(JavaSteamUserStatsApi()),
         log: SteamRelayLog = SteamRelayLog(null),
         cancelled: () -> Boolean = { false },
     ): Session? {
@@ -93,7 +96,9 @@ object SteamRelayServer {
         if (cancelled()) return null
 
         val key = ByteArray(32).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
-        val server = embeddedServer(CIO, port = 0, host = HOST) { relayModule(appId, key, inventory, tickets, leaderboards, friends, log) }
+        val server = embeddedServer(CIO, port = 0, host = HOST) {
+            relayModule(appId, key, inventory, tickets, leaderboards, friends, userStats, log)
+        }
         val port = try {
             server.start(wait = false)
             runBlocking { withTimeout(5_000) { server.engine.resolvedConnectors().first().port } }
@@ -147,6 +152,7 @@ object SteamRelayServer {
         tickets: SteamTicketRelay,
         leaderboards: SteamLeaderboardRelay,
         friends: SteamFriendsRelay,
+        userStats: SteamUserStatsRelay,
         log: SteamRelayLog,
     ) {
         intercept(ApplicationCallPipeline.Plugins) {
@@ -307,6 +313,46 @@ object SteamRelayServer {
                 call.steamCall(appId = null) {
                     val image = friends.avatar(call.parameters["who"].orEmpty()) ?: throw NotThereException("no picture")
                     Answer("", "${image.size} bytes", image)
+                }
+            }
+            get("/api/apps/{app}/users/{user}/stats") {
+                call.steamCall(appId) {
+                    val answer = userStats.stats(appId, call.parameters["user"].orEmpty())
+                    val json = buildJsonObject {
+                        put("result", answer.result)
+                        putJsonArray("stats") {
+                            answer.stats.forEach { stat ->
+                                add(
+                                    buildJsonObject {
+                                        put("name", stat.name)
+                                        put("type", stat.type)
+                                        put("raw", stat.raw.toUInt().toLong())
+                                    },
+                                )
+                            }
+                        }
+                        putJsonArray("achievements") {
+                            answer.unlocked.forEach { achievement ->
+                                add(
+                                    buildJsonObject {
+                                        put("name", achievement.name)
+                                        put("time", achievement.time.toUInt().toLong())
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    Answer(json.toString(), "result ${answer.result}, ${answer.stats.size} stats, ${answer.unlocked.size} achievements")
+                }
+            }
+            get("/api/apps/{app}/players") {
+                call.steamCall(appId) {
+                    val answer = userStats.playerCount(appId)
+                    val json = buildJsonObject {
+                        put("result", answer.result)
+                        put("players", answer.players)
+                    }
+                    Answer(json.toString(), "result ${answer.result}, ${answer.players} players")
                 }
             }
             route("/api/apps/{app}/inventory") {
