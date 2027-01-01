@@ -41,8 +41,8 @@ import timber.log.Timber
 
 /**
  * Lets the Steam emulator inside Wine make some Steam calls on the real account: our gbe_fork build sends them here,
- * and [SteamInventoryRelay], [SteamTicketRelay], [SteamLeaderboardRelay], [SteamFriendsRelay], [SteamUserStatsRelay] and
- * [SteamRichPresenceRelay] ask Steam over the app's login.
+ * and [SteamInventoryRelay], [SteamTicketRelay], [SteamLeaderboardRelay], [SteamFriendsRelay], [SteamUserStatsRelay],
+ * [SteamRichPresenceRelay] and [SteamProfileRelay] ask Steam over the app's login.
  *
  * Runs only while a game that opted in is running, on 127.0.0.1, with a new key for every launch, and only answers for
  * that game. The paths are the same as classic-steam-hub's, so the emulator doesn't need to know which one it talks to.
@@ -55,7 +55,7 @@ object SteamRelayServer {
     /** What this server can do. The emulator asks once and keeps its normal emulation for everything that isn't listed. */
     private val FEATURES = listOf(
         "inventory", "session-tickets", "webapi-tickets", "encrypted-tickets", "leaderboards", "personas", "friends",
-        "user-stats", "current-players", "rich-presence",
+        "user-stats", "current-players", "rich-presence", "steam-levels", "nicknames",
     )
 
     /** What the emulator needs to find the server. */
@@ -96,6 +96,7 @@ object SteamRelayServer {
         friends: SteamFriendsRelay = SteamFriendsRelay(JavaSteamFriendsApi()),
         userStats: SteamUserStatsRelay = SteamUserStatsRelay(JavaSteamUserStatsApi()),
         richPresence: SteamRichPresenceRelay = SteamRichPresenceRelay(JavaSteamRichPresenceApi()),
+        profiles: SteamProfileRelay = SteamProfileRelay(JavaSteamProfileApi()),
         log: SteamRelayLog = SteamRelayLog(null),
         cancelled: () -> Boolean = { false },
     ): Session? {
@@ -104,7 +105,7 @@ object SteamRelayServer {
 
         val key = ByteArray(32).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
         val server = embeddedServer(CIO, port = 0, host = HOST) {
-            relayModule(appId, key, inventory, tickets, leaderboards, friends, userStats, richPresence, log)
+            relayModule(appId, key, inventory, tickets, leaderboards, friends, userStats, richPresence, profiles, log)
         }
         val port = try {
             server.start(wait = false)
@@ -166,6 +167,7 @@ object SteamRelayServer {
         friends: SteamFriendsRelay,
         userStats: SteamUserStatsRelay,
         richPresence: SteamRichPresenceRelay,
+        profiles: SteamProfileRelay,
         log: SteamRelayLog,
     ) {
         intercept(ApplicationCallPipeline.Plugins) {
@@ -326,6 +328,44 @@ object SteamRelayServer {
                 call.steamCall(appId = null) {
                     val image = friends.avatar(call.parameters["who"].orEmpty()) ?: throw NotThereException("no picture")
                     Answer("", "${image.size} bytes", image)
+                }
+            }
+            post("/api/steam-levels") {
+                call.steamCall(appId = null) {
+                    val ids = call.receiveJson().getValue("ids").jsonArray.map { it.jsonPrimitive.content.toULong().toLong() }
+                    val levels = profiles.levels(ids)
+                    val json = buildJsonObject {
+                        put("me", levels.mine)
+                        putJsonArray("levels") {
+                            levels.others.forEach { (id, level) ->
+                                add(
+                                    buildJsonObject {
+                                        put("steamId", id)
+                                        put("level", level)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    Answer(json.toString(), "${levels.others.size} of ${ids.size} levels, the account's is ${levels.mine ?: "missing"}")
+                }
+            }
+            get("/api/nicknames") {
+                call.steamCall(appId = null, repeated = true) {
+                    val nicknames = profiles.nicknames()
+                    val json = buildJsonObject {
+                        putJsonArray("nicknames") {
+                            nicknames.forEach { (id, nickname) ->
+                                add(
+                                    buildJsonObject {
+                                        put("steamId", id)
+                                        put("nickname", nickname)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    Answer(json.toString(), "${nicknames.size} nicknames")
                 }
             }
             get("/api/apps/{app}/users/{user}/stats") {
