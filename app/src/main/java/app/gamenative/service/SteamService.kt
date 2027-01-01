@@ -20,6 +20,7 @@ import app.gamenative.service.cloud.PendingSaveUploads
 import app.gamenative.service.handler.GameInviteHandler
 import app.gamenative.service.handler.LeaderboardHandler
 import app.gamenative.service.handler.RichPresenceHandler
+import app.gamenative.service.handler.SteamLevelHandler
 import androidx.room.withTransaction
 import app.gamenative.BuildConfig
 import app.gamenative.NetworkMonitor
@@ -4756,6 +4757,7 @@ class SteamService : Service(), IChallengeUrlChanged {
                 addHandler(GameInviteHandler())
                 addHandler(LeaderboardHandler())
                 addHandler(RichPresenceHandler())
+                addHandler(SteamLevelHandler())
             }
 
             // create the callback manager which will route callbacks to function calls

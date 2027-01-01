@@ -194,8 +194,18 @@ class SteamRelayServerTest {
         }
     }
 
+    private class FakeProfiles : SteamProfileApi {
+        val log = java.util.Collections.synchronizedList(mutableListOf<String>())
+        var known = mapOf(ME to 305, STRANGER to 12)
+
+        override fun me() = ME
+        override suspend fun levels(steamIds: List<Long>) = known.filterKeys { it in steamIds }.also { log += "levels $steamIds" }
+        override suspend fun nicknames() = mapOf(STRANGER to "Häschen", SILENT to "")
+    }
+
     private val steam = FakeSteam()
     private val richPresence = FakeRichPresence()
+    private val profiles = FakeProfiles()
     private val userStats = FakeUserStats()
     private val friends = FakeFriends()
     private val boards = FakeLeaderboards()
@@ -206,7 +216,7 @@ class SteamRelayServerTest {
     @Before
     fun start() {
         session = SteamRelayServer.start(APP, SteamInventoryRelay(steam, checkDelayMs = 1), SteamTicketRelay(tickets, limitRetryMs = 1, limitRetries = 2),
-            SteamLeaderboardRelay(boards, nameWaitMs = 200), SteamFriendsRelay(friends, infoWaitMs = 200), SteamUserStatsRelay(userStats), SteamRichPresenceRelay(richPresence), SteamRelayLog(logFile))!!
+            SteamLeaderboardRelay(boards, nameWaitMs = 200), SteamFriendsRelay(friends, infoWaitMs = 200), SteamUserStatsRelay(userStats), SteamRichPresenceRelay(richPresence), SteamProfileRelay(profiles), SteamRelayLog(logFile))!!
     }
 
     @After
@@ -273,7 +283,7 @@ class SteamRelayServerTest {
     fun `says what it does`() {
         assertEquals(
             listOf("inventory", "session-tickets", "webapi-tickets", "encrypted-tickets", "leaderboards", "personas", "friends",
-                "user-stats", "current-players", "rich-presence"),
+                "user-stats", "current-players", "rich-presence", "steam-levels", "nicknames"),
             json(request("/api/capabilities")).getValue("features").jsonArray.map { it.jsonPrimitive.content },
         )
     }
@@ -509,6 +519,25 @@ class SteamRelayServerTest {
         assertEquals(values, RichPresenceHandler.unpack(RichPresenceHandler.pack(values)))
         assertEquals("0052500001610062000808", RichPresenceHandler.pack(mapOf("a" to "b")).joinToString("") { "%02x".format(it) })
         assertTrue(RichPresenceHandler.unpack(byteArrayOf(0, 82)).isEmpty())
+    }
+
+    @Test
+    fun `steam levels come with the account's, and without unknown players`() {
+        assertEquals(
+            """{"me":305,"levels":[{"steamId":$STRANGER,"level":12}]}""",
+            request("/api/steam-levels", """{"ids":[$STRANGER,$SILENT]}""").second,
+        )
+        // only listed when it was asked for
+        assertEquals("""{"me":305,"levels":[{"steamId":$ME,"level":305}]}""", request("/api/steam-levels", """{"ids":[$ME]}""").second)
+        profiles.known = emptyMap()
+        assertEquals("""{"me":null,"levels":[]}""", request("/api/steam-levels", """{"ids":[]}""").second)
+        assertEquals(listOf("levels [$STRANGER, $SILENT, $ME]", "levels [$ME]", "levels [$ME]"), profiles.log)
+        listOf("""{"ids":[5]}""", "{}").forEach { assertEquals(it, 400, request("/api/steam-levels", it).first) }
+    }
+
+    @Test
+    fun `nicknames are the ones that were set`() {
+        assertEquals("""{"nicknames":[{"steamId":$STRANGER,"nickname":"Häschen"}]}""", request("/api/nicknames").second)
     }
 
     @Test
