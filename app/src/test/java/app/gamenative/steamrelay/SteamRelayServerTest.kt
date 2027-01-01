@@ -177,6 +177,18 @@ class SteamRelayServerTest {
             )
         }
         override suspend fun playerCount(appId: Int) = PlayerCount(1, 109).also { log += "count $appId" }
+
+        var globalResult = 1
+        var globalDays = mapOf(
+            0 to mapOf(1 to 260818144538L, 2 to 2.5.toRawBits(), 99 to 1L), // 99 isn't in the schema
+            20819 to mapOf(1 to 7L),
+            20817 to mapOf(1 to 5L, 2 to (-0.5).toRawBits()),
+        )
+        override suspend fun globalStats(appId: Int, historyDays: Int): RawGlobalStats {
+            log += "global $historyDays"
+            return RawGlobalStats(globalResult, 20819, globalDays)
+        }
+        override suspend fun achievementPercentages(appId: Int) = mapOf("FIRST" to 58.7f, "LAST" to 0f)
     }
 
     private class FakeRichPresence : SteamRichPresenceApi {
@@ -283,7 +295,8 @@ class SteamRelayServerTest {
     fun `says what it does`() {
         assertEquals(
             listOf("inventory", "session-tickets", "webapi-tickets", "encrypted-tickets", "leaderboards", "personas", "friends",
-                "user-stats", "current-players", "rich-presence", "steam-levels", "nicknames"),
+                "user-stats", "current-players", "rich-presence", "steam-levels", "nicknames",
+                "achievement-percentages", "global-stats"),
             json(request("/api/capabilities")).getValue("features").jsonArray.map { it.jsonPrimitive.content },
         )
     }
@@ -538,6 +551,39 @@ class SteamRelayServerTest {
     @Test
     fun `nicknames are the ones that were set`() {
         assertEquals("""{"nicknames":[{"steamId":$STRANGER,"nickname":"Häschen"}]}""", request("/api/nicknames").second)
+    }
+
+    @Test
+    fun `global stats have a total and every day since today`() {
+        val stats = json(request("/api/apps/$APP/global-stats?days=3"))
+        assertEquals(1, stats.result())
+        assertEquals(
+            listOf(
+                """{"name":"Wins","type":1,"total":"260818144538","days":["7","0","5"]}""",
+                """{"name":"Distance","type":2,"total":"${2.5.toRawBits()}","days":["0","0","${(-0.5).toRawBits()}"]}""",
+            ),
+            stats.getValue("stats").jsonArray.map { it.toString() },
+        )
+        assertEquals(listOf("global 3", "stats $ME"), userStats.log)
+    }
+
+    @Test
+    fun `global stats without any or with an error don't need the schema`() {
+        userStats.globalDays = mapOf(0 to emptyMap(), 20819 to emptyMap())
+        assertEquals("""{"result":1,"stats":[]}""", request("/api/apps/$APP/global-stats").second)
+        userStats.globalResult = 2
+        assertEquals("""{"result":2,"stats":[]}""", request("/api/apps/$APP/global-stats?days=1000").second)
+        assertEquals(listOf("global 0", "global 60"), userStats.log)
+        assertEquals(400, request("/api/apps/$APP/global-stats?days=x").first)
+        assertEquals(404, request("/api/apps/480/global-stats").first)
+    }
+
+    @Test
+    fun `achievement percentages are steam's`() {
+        assertEquals(
+            """{"achievements":[{"name":"FIRST","percent":58.7},{"name":"LAST","percent":0.0}]}""",
+            request("/api/apps/$APP/achievement-percentages").second,
+        )
     }
 
     @Test

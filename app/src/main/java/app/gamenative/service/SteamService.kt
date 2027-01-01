@@ -18,6 +18,7 @@ import app.gamenative.service.callback.GameInviteCallback
 import app.gamenative.service.cloud.CloseSyncTracker
 import app.gamenative.service.cloud.PendingSaveUploads
 import app.gamenative.service.handler.GameInviteHandler
+import app.gamenative.service.handler.GlobalStatsHandler
 import app.gamenative.service.handler.LeaderboardHandler
 import app.gamenative.service.handler.RichPresenceHandler
 import app.gamenative.service.handler.SteamLevelHandler
@@ -4758,6 +4759,7 @@ class SteamService : Service(), IChallengeUrlChanged {
                 addHandler(LeaderboardHandler())
                 addHandler(RichPresenceHandler())
                 addHandler(SteamLevelHandler())
+                addHandler(GlobalStatsHandler())
             }
 
             // create the callback manager which will route callbacks to function calls
