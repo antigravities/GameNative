@@ -41,8 +41,8 @@ import timber.log.Timber
 
 /**
  * Lets the Steam emulator inside Wine make some Steam calls on the real account: our gbe_fork build sends them here,
- * and [SteamInventoryRelay], [SteamTicketRelay], [SteamLeaderboardRelay], [SteamFriendsRelay] and [SteamUserStatsRelay] ask
- * Steam over the app's login.
+ * and [SteamInventoryRelay], [SteamTicketRelay], [SteamLeaderboardRelay], [SteamFriendsRelay], [SteamUserStatsRelay] and
+ * [SteamRichPresenceRelay] ask Steam over the app's login.
  *
  * Runs only while a game that opted in is running, on 127.0.0.1, with a new key for every launch, and only answers for
  * that game. The paths are the same as classic-steam-hub's, so the emulator doesn't need to know which one it talks to.
@@ -55,7 +55,7 @@ object SteamRelayServer {
     /** What this server can do. The emulator asks once and keeps its normal emulation for everything that isn't listed. */
     private val FEATURES = listOf(
         "inventory", "session-tickets", "webapi-tickets", "encrypted-tickets", "leaderboards", "personas", "friends",
-        "user-stats", "current-players",
+        "user-stats", "current-players", "rich-presence",
     )
 
     /** What the emulator needs to find the server. */
@@ -71,7 +71,13 @@ object SteamRelayServer {
     /** Steam answered that there is no such thing. */
     private class NotThereException(message: String) : Exception(message)
 
-    private class Running(val server: EmbeddedServer<*, *>, val inventory: SteamInventoryRelay, val tickets: SteamTicketRelay)
+    private class Running(
+        val appId: Int,
+        val server: EmbeddedServer<*, *>,
+        val inventory: SteamInventoryRelay,
+        val tickets: SteamTicketRelay,
+        val richPresence: SteamRichPresenceRelay,
+    )
 
     private var running: Running? = null // guarded by this object's lock, which is never held while waiting
 
@@ -89,6 +95,7 @@ object SteamRelayServer {
         leaderboards: SteamLeaderboardRelay = SteamLeaderboardRelay(JavaSteamLeaderboardApi()),
         friends: SteamFriendsRelay = SteamFriendsRelay(JavaSteamFriendsApi()),
         userStats: SteamUserStatsRelay = SteamUserStatsRelay(JavaSteamUserStatsApi()),
+        richPresence: SteamRichPresenceRelay = SteamRichPresenceRelay(JavaSteamRichPresenceApi()),
         log: SteamRelayLog = SteamRelayLog(null),
         cancelled: () -> Boolean = { false },
     ): Session? {
@@ -97,7 +104,7 @@ object SteamRelayServer {
 
         val key = ByteArray(32).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
         val server = embeddedServer(CIO, port = 0, host = HOST) {
-            relayModule(appId, key, inventory, tickets, leaderboards, friends, userStats, log)
+            relayModule(appId, key, inventory, tickets, leaderboards, friends, userStats, richPresence, log)
         }
         val port = try {
             server.start(wait = false)
@@ -109,7 +116,7 @@ object SteamRelayServer {
         }
 
         val published = synchronized(this) {
-            if (cancelled()) false else true.also { running = Running(server, inventory, tickets) }
+            if (cancelled()) false else true.also { running = Running(appId, server, inventory, tickets, richPresence) }
         }
         if (!published) {
             stopInBackground(server)
@@ -134,6 +141,11 @@ object SteamRelayServer {
         stopInBackground(stopped.server, stopped.tickets)
     }
 
+    /** For after Steam was told that [appId] is being played. Does nothing if that game doesn't use the relay. */
+    fun resendRichPresence(appId: Int) {
+        synchronized(this) { running?.takeIf { it.appId == appId } }?.richPresence?.resend(appId)
+    }
+
     // Stopping waits for open calls, and exiting a game happens on the main thread.
     private fun stopInBackground(server: EmbeddedServer<*, *>, tickets: SteamTicketRelay? = null) {
         Thread(
@@ -153,6 +165,7 @@ object SteamRelayServer {
         leaderboards: SteamLeaderboardRelay,
         friends: SteamFriendsRelay,
         userStats: SteamUserStatsRelay,
+        richPresence: SteamRichPresenceRelay,
         log: SteamRelayLog,
     ) {
         intercept(ApplicationCallPipeline.Plugins) {
@@ -353,6 +366,33 @@ object SteamRelayServer {
                         put("players", answer.players)
                     }
                     Answer(json.toString(), "result ${answer.result}, ${answer.players} players")
+                }
+            }
+            post("/api/apps/{app}/rich-presence") {
+                call.steamCall(appId) {
+                    val values = call.receiveJson().getValue("values").jsonObject.mapValues { it.value.jsonPrimitive.content }
+                    richPresence.set(appId, values)
+                    // no values in the log, they can have the way into a private match
+                    Answer("{}", if (values.isEmpty()) "cleared" else "set ${values.keys.joinToString()}")
+                }
+            }
+            post("/api/apps/{app}/rich-presence/friends") {
+                call.steamCall(appId, repeated = true) {
+                    val ids = call.receiveJson().getValue("ids").jsonArray.map { it.jsonPrimitive.content.toULong().toLong() }
+                    val found = richPresence.of(appId, ids)
+                    val json = buildJsonObject {
+                        putJsonArray("friends") {
+                            found.forEach { (id, values) ->
+                                add(
+                                    buildJsonObject {
+                                        put("steamId", id)
+                                        put("values", JsonObject(values.mapValues { JsonPrimitive(it.value) }))
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    Answer(json.toString(), "${found.size} of ${ids.size} have some")
                 }
             }
             route("/api/apps/{app}/inventory") {

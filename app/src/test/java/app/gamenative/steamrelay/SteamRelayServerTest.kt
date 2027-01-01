@@ -1,6 +1,7 @@
 package app.gamenative.steamrelay
 
 import app.gamenative.service.handler.LeaderboardHandler
+import app.gamenative.service.handler.RichPresenceHandler
 import com.winlator.core.envvars.EnvVarRedaction
 import com.winlator.core.envvars.EnvVars
 import `in`.dragonbra.javasteam.types.KeyValue
@@ -178,7 +179,23 @@ class SteamRelayServerTest {
         override suspend fun playerCount(appId: Int) = PlayerCount(1, 109).also { log += "count $appId" }
     }
 
+    private class FakeRichPresence : SteamRichPresenceApi {
+        val log = java.util.Collections.synchronizedList(mutableListOf<String>())
+        var offline = false
+
+        override fun upload(appId: Int, values: Map<String, String>) {
+            if (offline) throw NoSteamAnswerException("offline")
+            log += "upload $appId $values"
+        }
+        override suspend fun get(appId: Int, steamIds: List<Long>): Map<Long, Map<String, String>> {
+            if (offline) throw NoSteamAnswerException("offline")
+            log += "get $steamIds"
+            return steamIds.filter { it == STRANGER }.associateWith { mapOf("status" to "Im Menü", "connect" to "+join \"a b\"") }
+        }
+    }
+
     private val steam = FakeSteam()
+    private val richPresence = FakeRichPresence()
     private val userStats = FakeUserStats()
     private val friends = FakeFriends()
     private val boards = FakeLeaderboards()
@@ -189,7 +206,7 @@ class SteamRelayServerTest {
     @Before
     fun start() {
         session = SteamRelayServer.start(APP, SteamInventoryRelay(steam, checkDelayMs = 1), SteamTicketRelay(tickets, limitRetryMs = 1, limitRetries = 2),
-            SteamLeaderboardRelay(boards, nameWaitMs = 200), SteamFriendsRelay(friends, infoWaitMs = 200), SteamUserStatsRelay(userStats), SteamRelayLog(logFile))!!
+            SteamLeaderboardRelay(boards, nameWaitMs = 200), SteamFriendsRelay(friends, infoWaitMs = 200), SteamUserStatsRelay(userStats), SteamRichPresenceRelay(richPresence), SteamRelayLog(logFile))!!
     }
 
     @After
@@ -256,7 +273,7 @@ class SteamRelayServerTest {
     fun `says what it does`() {
         assertEquals(
             listOf("inventory", "session-tickets", "webapi-tickets", "encrypted-tickets", "leaderboards", "personas", "friends",
-                "user-stats", "current-players"),
+                "user-stats", "current-players", "rich-presence"),
             json(request("/api/capabilities")).getValue("features").jsonArray.map { it.jsonPrimitive.content },
         )
     }
@@ -432,6 +449,66 @@ class SteamRelayServerTest {
     @Test
     fun `the player count is steam's`() {
         assertEquals("""{"result":1,"players":109}""", request("/api/apps/$APP/players").second)
+    }
+
+    @Test
+    fun `rich presence is replaced, and sent again when the game is announced again`() {
+        val path = "/api/apps/$APP/rich-presence"
+        SteamRelayServer.resendRichPresence(APP) // nothing set yet
+        assertEquals("{}", request(path, """{"values":{"status":"Im Menü","connect":"secret"}}""").second)
+        request(path, """{"values":{"status":"Spielt"}}""")
+        SteamRelayServer.resendRichPresence(480)
+        SteamRelayServer.resendRichPresence(APP)
+        request(path, """{"values":{}}""")
+        SteamRelayServer.resendRichPresence(APP)
+        assertEquals(
+            listOf("upload $APP {status=Im Menü, connect=secret}", "upload $APP {status=Spielt}", "upload $APP {status=Spielt}", "upload $APP {}"),
+            richPresence.log,
+        )
+        val log = logFile.readText()
+        assertTrue(log, "set status, connect" in log && "secret" !in log)
+    }
+
+    @Test
+    fun `rich presence set while offline is sent later`() {
+        richPresence.offline = true
+        assertEquals(200, request("/api/apps/$APP/rich-presence", """{"values":{"status":"Spielt"}}""").first)
+        richPresence.offline = false
+        SteamRelayServer.resendRichPresence(APP)
+        assertEquals(listOf("upload $APP {status=Spielt}"), richPresence.log)
+    }
+
+    @Test
+    fun `friends' rich presence has only the ones with some`() {
+        val path = "/api/apps/$APP/rich-presence/friends"
+        val friend = json(request(path, """{"ids":[$STRANGER,$SILENT]}""")).getValue("friends").jsonArray.single().jsonObject
+        assertEquals("$STRANGER", friend.text("steamId"))
+        assertEquals(listOf("Im Menü", "+join \"a b\""), friend.getValue("values").jsonObject.values.map { it.jsonPrimitive.content })
+        assertEquals("""{"friends":[]}""", request(path, """{"ids":[]}""").second)
+        assertEquals(listOf("get [$STRANGER, $SILENT]"), richPresence.log)
+        richPresence.offline = true
+        assertEquals(503, request(path, """{"ids":[$STRANGER]}""").first)
+    }
+
+    @Test
+    fun `rich presence that steam wouldn't take is refused`() {
+        listOf(
+            """{"values":{"":"x"}}""",
+            """{"values":{"status":"${"x".repeat(257)}"}}""",
+            """{"values":{${(1..31).joinToString { "\"k$it\":\"v\"" }}}}""",
+            "{}",
+        ).forEach { assertEquals(it, 400, request("/api/apps/$APP/rich-presence", it).first) }
+        assertEquals(400, request("/api/apps/$APP/rich-presence/friends", """{"ids":[5]}""").first)
+        assertEquals(404, request("/api/apps/480/rich-presence", """{"values":{}}""").first)
+        assertTrue(richPresence.log.isEmpty())
+    }
+
+    @Test
+    fun `rich presence survives steam's packing`() {
+        val values = mapOf("status" to "Im Menü ✓", "connect" to "+join 1", "empty" to "")
+        assertEquals(values, RichPresenceHandler.unpack(RichPresenceHandler.pack(values)))
+        assertEquals("0052500001610062000808", RichPresenceHandler.pack(mapOf("a" to "b")).joinToString("") { "%02x".format(it) })
+        assertTrue(RichPresenceHandler.unpack(byteArrayOf(0, 82)).isEmpty())
     }
 
     @Test
