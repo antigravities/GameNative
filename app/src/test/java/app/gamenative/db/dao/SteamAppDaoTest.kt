@@ -129,6 +129,16 @@ class SteamAppDaoTest {
     }
 
     @Test
+    fun `spacewar (480) - in the full list only when asked for`() = runBlocking {
+        licenseDao.insertAll(listOf(makeLicense(packageId = 100, appIds = listOf(1, 480))))
+        appDao.insert(makeApp(id = 1, packageId = 100))
+        appDao.insert(makeApp(id = 480, packageId = 100))
+
+        assertEquals(listOf(1), appDao.getAllOwnedAppsAsList().map { it.id })
+        assertEquals(setOf(1, 480), appDao.getAllOwnedAppsAsList(includeSpacewar = true).map { it.id }.toSet())
+    }
+
+    @Test
     fun `multiple apps same license - all appear`() = runBlocking {
         licenseDao.insertAll(listOf(makeLicense(packageId = 100, appIds = listOf(1, 2, 3))))
         appDao.insert(makeApp(id = 1, packageId = 100))

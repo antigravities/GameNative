@@ -4,11 +4,13 @@ import app.gamenative.data.libraryAppId
 import app.gamenative.data.gameSource
 import app.gamenative.service.store.StoreGames
 import android.content.Context
+import app.gamenative.BuildConfig
 import app.gamenative.PluviaApp
 import app.gamenative.PrefManager
 import app.gamenative.R
 import app.gamenative.data.GameSource
 import app.gamenative.data.LibraryItem
+import app.gamenative.data.MinimalCollectionSelection
 import app.gamenative.data.SteamApp
 import app.gamenative.data.AppInfo
 import app.gamenative.db.dao.AmazonGameDao
@@ -45,6 +47,8 @@ import org.json.JSONObject
 import timber.log.Timber
 
 object ContainerStorageManager {
+    private const val SPACEWAR_APP_ID = 480
+
     @EntryPoint
     @InstallIn(SingletonComponent::class)
     interface StorageManagerDaoEntryPoint {
@@ -745,7 +749,8 @@ object ContainerStorageManager {
         val appInfosById = appInfoDao.getAll().associateBy { it.id }
         val recoveredAppInfos = mutableListOf<AppInfo>()
 
-        val ownerByPath = steamAppDao.getAllOwnedAppsAsList()
+        val includeSpacewar = BuildConfig.MINIMAL_UI && MinimalCollectionSelection.contains(SPACEWAR_APP_ID)
+        val ownerByPath = steamAppDao.getAllOwnedAppsAsList(includeSpacewar = includeSpacewar)
             .mapNotNull { app -> resolveSteamInstallPath(app)?.let { app to it } }
             .groupBy { (_, path) -> normalizePath(path) }
             .mapValues { (_, group) ->
