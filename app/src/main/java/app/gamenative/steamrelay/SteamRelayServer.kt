@@ -56,6 +56,7 @@ object SteamRelayServer {
     private val FEATURES = listOf(
         "inventory", "session-tickets", "webapi-tickets", "encrypted-tickets", "leaderboards", "personas", "friends",
         "user-stats", "current-players", "rich-presence", "steam-levels", "nicknames",
+        "achievement-percentages", "global-stats",
     )
 
     /** What the emulator needs to find the server. */
@@ -433,6 +434,46 @@ object SteamRelayServer {
                         }
                     }
                     Answer(json.toString(), "${found.size} of ${ids.size} have some")
+                }
+            }
+            get("/api/apps/{app}/achievement-percentages") {
+                call.steamCall(appId) {
+                    val percentages = userStats.achievementPercentages(appId)
+                    val json = buildJsonObject {
+                        putJsonArray("achievements") {
+                            percentages.forEach { (name, percent) ->
+                                add(
+                                    buildJsonObject {
+                                        put("name", name)
+                                        put("percent", percent)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    Answer(json.toString(), "${percentages.size} achievements")
+                }
+            }
+            get("/api/apps/{app}/global-stats") {
+                call.steamCall(appId) {
+                    val answer = userStats.globalStats(appId, call.request.queryParameters["days"]?.toInt() ?: 0)
+                    val json = buildJsonObject {
+                        put("result", answer.result)
+                        putJsonArray("stats") {
+                            answer.stats.forEach { stat ->
+                                add(
+                                    buildJsonObject {
+                                        put("name", stat.name)
+                                        put("type", stat.type)
+                                        // strings, they don't fit in a JSON number
+                                        put("total", stat.total.toString())
+                                        putJsonArray("days") { stat.days.forEach { add(it.toString()) } }
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    Answer(json.toString(), "result ${answer.result}, ${answer.stats.size} stats")
                 }
             }
             route("/api/apps/{app}/inventory") {
