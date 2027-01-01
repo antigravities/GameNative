@@ -19,6 +19,7 @@ import app.gamenative.service.cloud.CloseSyncTracker
 import app.gamenative.service.cloud.PendingSaveUploads
 import app.gamenative.service.handler.GameInviteHandler
 import app.gamenative.service.handler.LeaderboardHandler
+import app.gamenative.service.handler.RichPresenceHandler
 import androidx.room.withTransaction
 import app.gamenative.BuildConfig
 import app.gamenative.NetworkMonitor
@@ -107,6 +108,7 @@ import app.gamenative.data.SteamCollectionRepository
 import app.gamenative.shadercache.FossilizeManager
 import app.gamenative.steam.CloudConfigStoreService
 import app.gamenative.steam.SteamCollectionParser
+import app.gamenative.steamrelay.SteamRelayServer
 import `in`.dragonbra.javasteam.rpc.service.FamilyGroups
 import `in`.dragonbra.javasteam.rpc.service.Parental
 import `in`.dragonbra.javasteam.rpc.service.Player
@@ -3390,6 +3392,8 @@ class SteamService : Service(), IChallengeUrlChanged {
                         gamesPlayed = gamesPlayed,
                         clientOsType = EOSType.WinUnknown,
                     )
+                    // Steam forgot it if it thought that nothing was being played
+                    gamesPlayed.forEach { SteamRelayServer.resendRichPresence(it.gameId.toInt()) }
                 }
             }
         }
@@ -4751,6 +4755,7 @@ class SteamService : Service(), IChallengeUrlChanged {
                 // JavaSteam has the protobuf for game invites but no handler for them.
                 addHandler(GameInviteHandler())
                 addHandler(LeaderboardHandler())
+                addHandler(RichPresenceHandler())
             }
 
             // create the callback manager which will route callbacks to function calls
