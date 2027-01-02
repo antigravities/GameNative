@@ -33,12 +33,7 @@ import app.gamenative.audio.GameNativeAudio
 import app.gamenative.BuildConfig
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -154,6 +149,7 @@ import app.gamenative.service.epic.EpicService
 import app.gamenative.service.gog.GOGService
 import app.gamenative.service.gog.GogGalaxyService
 import app.gamenative.ui.component.LsfgQuickMenuState
+import app.gamenative.ui.component.ManualResumeOverlay
 import app.gamenative.ui.component.PerformanceQuickMenuState
 import app.gamenative.ui.component.QuickMenu
 import app.gamenative.ui.component.QuickMenuAction
@@ -3779,55 +3775,6 @@ private fun ScLiveEditorDialogs(
             onChanged = { runCatching { sc.mapper?.reload() } },
             onDismiss = { scSubEditorDismiss { sc.showConfigs = false } },
         )
-    }
-}
-
-/** Lives outside XServerScreen because that composable sits at the dex verifier's 255-register
- * limit — its FocusRequester/effect locals tripped a runtime VerifyError when inlined there. */
-@Composable
-private fun ManualResumeOverlay(onResume: () -> Unit, immersive: Boolean) {
-    val resumeButtonFocusRequester = remember { FocusRequester() }
-    if (immersive) {
-        LaunchedEffect(Unit) {
-            runCatching { resumeButtonFocusRequester.requestFocus() }
-        }
-    }
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = {},
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(72.dp)
-                .background(
-                    color = androidx.compose.ui.graphics.Color.White,
-                    shape = androidx.compose.foundation.shape.CircleShape,
-                )
-                .then(
-                    if (immersive) {
-                        Modifier
-                            .focusRequester(resumeButtonFocusRequester)
-                            .focusable()
-                    } else {
-                        Modifier
-                    },
-                )
-                .clickable(onClick = onResume),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = Icons.Default.PlayArrow,
-                contentDescription = stringResource(R.string.resume_game),
-                tint = androidx.compose.ui.graphics.Color.Black,
-                modifier = Modifier.size(40.dp),
-            )
-        }
     }
 }
 

@@ -40,8 +40,10 @@ object GameSessionTimer {
     // Lifetime total from before this session started; current session is added on top.
     private var totalBaseMs = 0L
 
-    // The per-game id (e.g. "STEAM_440") this session is tracking; null when no session is active.
-    private var activeAppId: String? = null
+    /** The per-game id (e.g. "STEAM_440") this session is tracking; null when no session is active. */
+    @Volatile
+    var activeAppId: String? = null
+        private set
 
     private const val STEAM_TOTAL_ATTEMPTS = 3
     private const val STEAM_TOTAL_RETRY_MS = 10_000L

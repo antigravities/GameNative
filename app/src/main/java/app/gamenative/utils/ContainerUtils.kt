@@ -1,5 +1,6 @@
 package app.gamenative.utils
 
+import app.gamenative.service.store.StoreAdapters
 import app.gamenative.service.store.StoreGames
 import android.content.Context
 import android.os.Build
@@ -1955,6 +1956,18 @@ object ContainerUtils {
                     ?.let { File(it).name }
             }
         } ?: "Unknown"
+    }
+
+    /** The game's logo on a transparent background, or blank when its store has none. */
+    fun resolveGameLogoUrl(containerId: String): String {
+        val gameSource = extractGameSourceFromContainerId(containerId)
+        val gameId = extractGameIdFromContainerId(containerId)
+        return when (gameSource) {
+            GameSource.STEAM -> SteamService.getAppInfoOf(gameId)?.getLogoUrl()
+            GameSource.EPIC -> EpicService.getEpicGameOf(gameId)?.artLogo
+            GameSource.EA, GameSource.UBISOFT -> StoreGames.game(gameId)?.let { StoreAdapters.of(gameSource)?.logoUrl(it) }
+            GameSource.GOG, GameSource.AMAZON, GameSource.CUSTOM_GAME -> null
+        }.orEmpty()
     }
 
     /**
