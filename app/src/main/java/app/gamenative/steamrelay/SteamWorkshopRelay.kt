@@ -2,12 +2,17 @@ package app.gamenative.steamrelay
 
 import app.gamenative.service.SteamService
 import app.gamenative.utils.Net
+import app.gamenative.workshop.WorkshopItem
+import app.gamenative.workshop.WorkshopManager
 import `in`.dragonbra.javasteam.enums.EResult
 import `in`.dragonbra.javasteam.protobufs.steamclient.SteammessagesCloudSteamclient.CCloud_GetFileDetails_Request
 import `in`.dragonbra.javasteam.protobufs.steamclient.SteammessagesPublishedfileSteamclient.CPublishedFile_GetDetails_Request
 import `in`.dragonbra.javasteam.protobufs.steamclient.SteammessagesPublishedfileSteamclient.CPublishedFile_GetUserFiles_Request
 import `in`.dragonbra.javasteam.protobufs.steamclient.SteammessagesPublishedfileSteamclient.CPublishedFile_GetUserVoteSummary_Request
 import `in`.dragonbra.javasteam.protobufs.steamclient.SteammessagesPublishedfileSteamclient.CPublishedFile_QueryFiles_Request
+import `in`.dragonbra.javasteam.protobufs.steamclient.SteammessagesPublishedfileSteamclient.CPublishedFile_Subscribe_Request
+import `in`.dragonbra.javasteam.protobufs.steamclient.SteammessagesPublishedfileSteamclient.CPublishedFile_Unsubscribe_Request
+import `in`.dragonbra.javasteam.protobufs.steamclient.SteammessagesPublishedfileSteamclient.CPublishedFile_Vote_Request
 import `in`.dragonbra.javasteam.protobufs.steamclient.SteammessagesPublishedfileSteamclient.PublishedFileDetails
 import `in`.dragonbra.javasteam.rpc.service.Cloud
 import `in`.dragonbra.javasteam.rpc.service.PublishedFile
@@ -56,18 +61,26 @@ interface SteamWorkshopApi {
 
     /** How the account voted. */
     suspend fun vote(itemId: Long): WorkshopVote
+
+    // These change the account. They return Steam's EResult.
+    suspend fun setVote(itemId: Long, up: Boolean): Int
+    suspend fun setSubscribed(appId: Int, itemId: Long, subscribed: Boolean): Int
+    suspend fun setFavorite(appId: Int, itemId: Long, favorite: Boolean): Int
+
     suspend fun file(handle: Long): SharedFile
     suspend fun download(url: String, to: OutputStream)
 }
 
 /**
- * The real workshop: searching it, a player's lists, details and votes, and the files that games download by their handle.
- * Only reads.
+ * The real workshop: searching it, a player's lists, details and votes, the files that games download by their handle, and
+ * subscribing. A mod that a game subscribes to is also ticked in the app and installed right away, like the Steam client does.
  *
  * Queries come in with Steam's numbers for the kinds of queries and files (EPublishedFileQueryType and
  * EPublishedFileInfoMatchingFileType in the Steamworks web API docs), the emulator translates the SDK's.
  */
-class SteamWorkshopRelay(private val steam: SteamWorkshopApi) {
+class SteamWorkshopRelay(private val steam: SteamWorkshopApi, private val mods: WorkshopMods) {
+
+    private val installer = WorkshopInstaller(mods, ::find)
 
     private val files = ConcurrentHashMap<Long, SharedFile>() // a handle's file never changes
 
@@ -82,6 +95,42 @@ class SteamWorkshopRelay(private val steam: SteamWorkshopApi) {
     }
 
     suspend fun vote(itemId: Long): WorkshopVote = steam.vote(itemId)
+
+    suspend fun setVote(itemId: Long, up: Boolean): Int = steam.setVote(itemId, up)
+
+    suspend fun setFavorite(appId: Int, itemId: Long, favorite: Boolean): Int = steam.setFavorite(appId, itemId, favorite)
+
+    suspend fun subscribe(appId: Int, itemId: Long): Int = steam.setSubscribed(appId, itemId, true).also {
+        if (it != EResult.OK.code()) return@also
+        mods.tick(appId, itemId, true)
+        mods.removeLater(appId, itemId, false)
+        installer.start(appId, itemId)
+    }
+
+    /** The files stay until the game is closed, it may still be using them. */
+    suspend fun unsubscribe(appId: Int, itemId: Long): Int = steam.setSubscribed(appId, itemId, false).also {
+        if (it != EResult.OK.code()) return@also
+        installer.cancel(itemId)
+        mods.tick(appId, itemId, false)
+        mods.removeLater(appId, itemId, true)
+    }
+
+    /** Installs an item without subscribing to it. Then it's only there until the game is closed. */
+    suspend fun install(appId: Int, itemId: Long) {
+        if (!mods.isTicked(appId, itemId)) mods.removeLater(appId, itemId, true)
+        installer.start(appId, itemId)
+    }
+
+    fun installState(itemId: Long): WorkshopInstall = installer.state(itemId)
+
+    suspend fun close(appId: Int) = installer.close(appId)
+
+    /** Null if there's no such item for this game. */
+    private suspend fun find(appId: Int, itemId: Long): WorkshopItem? {
+        val found = steam.details(CPublishedFile_GetDetails_Request.newBuilder().addPublishedfileids(itemId).build())
+        val item = found.items.firstOrNull { it.publishedfileid == itemId && it.result == EResult.OK.code() } ?: return null
+        return with(WorkshopManager) { item.toWorkshopItem(appId) }.takeIf { it.appId == appId }
+    }
 
     suspend fun file(handle: Long): SharedFile = files[handle]
         ?: steam.file(handle).also { if (it.result == EResult.OK.code()) files[handle] = it }
@@ -329,6 +378,26 @@ class JavaSteamWorkshopApi : SteamWorkshopApi {
         return WorkshopVote(up = vote?.voteFor == true, down = vote?.voteAgainst == true)
     }
 
+    override suspend fun setVote(itemId: Long, up: Boolean): Int =
+        service().vote(CPublishedFile_Vote_Request.newBuilder().setPublishedfileid(itemId).setVoteUp(up).build()).answer(TIMEOUT_MS).result.code()
+
+    override suspend fun setSubscribed(appId: Int, itemId: Long, subscribed: Boolean): Int =
+        setInList(LIST_SUBSCRIBED, appId, itemId, subscribed)
+
+    override suspend fun setFavorite(appId: Int, itemId: Long, favorite: Boolean): Int =
+        setInList(LIST_FAVORITES, appId, itemId, favorite)
+
+    // notifyClient: Steam on the player's other devices hears about it too
+    private suspend fun setInList(list: Int, appId: Int, itemId: Long, add: Boolean): Int = if (add) {
+        val request = CPublishedFile_Subscribe_Request.newBuilder()
+            .setPublishedfileid(itemId).setListType(list).setAppid(appId).setNotifyClient(true).build()
+        service().subscribe(request).answer(TIMEOUT_MS).result.code()
+    } else {
+        val request = CPublishedFile_Unsubscribe_Request.newBuilder()
+            .setPublishedfileid(itemId).setListType(list).setAppid(appId).setNotifyClient(true).build()
+        service().unsubscribe(request).answer(TIMEOUT_MS).result.code()
+    }
+
     override suspend fun file(handle: Long): SharedFile {
         // JavaSteam's SteamCloud.requestUGCDetails sends an older message that Steam doesn't answer anymore
         val messages = client().getHandler(SteamUnifiedMessages::class.java) ?: throw NoSteamAnswerException("no unified messages")
@@ -363,6 +432,10 @@ class JavaSteamWorkshopApi : SteamWorkshopApi {
     }
 
     private companion object {
+        // EUCMListType
+        const val LIST_SUBSCRIBED = 1
+        const val LIST_FAVORITES = 2
+
         const val TIMEOUT_MS = 20_000L // the emulator gives up after 25 s
         const val DOWNLOAD_TIMEOUT_S = 540L // and after 10 minutes on a file
     }

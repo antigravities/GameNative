@@ -3613,6 +3613,10 @@ fun preLaunchApp(
             PathType.from(prefix).toAbsPath(container, gameId, accountId)
         }
 
+        // Mods the game unsubscribed from last time, if the app was killed before it could remove them
+        runCatching { WorkshopManager.removeMarkedItems(context, gameId) }
+            .onFailure { Timber.tag("Workshop").w(it, "Could not remove unsubscribed mods") }
+
         // Workshop mod sync: check for updates and download if needed
         val appDao = SteamService.instance?.appDao
         val workshopMods = appDao?.getWorkshopMods(gameId) ?: false

@@ -7,6 +7,7 @@ import `in`.dragonbra.javasteam.depotdownloader.data.PubFileItem
 import `in`.dragonbra.javasteam.enums.EResult
 import `in`.dragonbra.javasteam.enums.EWorkshopFileType
 import `in`.dragonbra.javasteam.protobufs.steamclient.SteammessagesPublishedfileSteamclient.CPublishedFile_GetUserFiles_Request
+import `in`.dragonbra.javasteam.protobufs.steamclient.SteammessagesPublishedfileSteamclient.PublishedFileDetails
 import `in`.dragonbra.javasteam.rpc.service.PublishedFile
 import `in`.dragonbra.javasteam.steam.handlers.steamapps.License
 import `in`.dragonbra.javasteam.steam.handlers.steamunifiedmessages.SteamUnifiedMessages
@@ -221,22 +222,7 @@ object WorkshopManager {
             )
 
             val items = body.publishedfiledetailsList.map { details ->
-                WorkshopItem(
-                    publishedFileId = details.publishedfileid,
-                    appId = if (details.consumerAppid != 0) details.consumerAppid else appId,
-                    title = details.title.ifEmpty { details.publishedfileid.toString() },
-                    fileSizeBytes = details.fileSize,
-                    manifestId = details.hcontentFile,
-                    timeUpdated = details.timeUpdated.toLong(),
-                    fileUrl = details.fileUrl ?: "",
-                    fileName = details.filename ?: "",
-                    previewUrl = details.previewUrl ?: "",
-                    description = details.fileDescription ?: "",
-                    tags = details.tagsList
-                        ?.mapNotNull { tag -> tag.tag?.takeIf { it.isNotBlank() } }
-                        ?.joinToString(",")
-                        ?: "",
-                ).also {
+                details.toWorkshopItem(appId).also {
                     Timber.tag(TAG).d(
                         "Item ${it.publishedFileId} '${it.title}': " +
                             "manifestId=${it.manifestId}, fileUrl=${it.fileUrl.take(60)}, " +
@@ -257,6 +243,24 @@ object WorkshopManager {
             return@withContext null
         }
     }
+
+    /** [appId] is for items that don't say which game they're for. */
+    internal fun PublishedFileDetails.toWorkshopItem(appId: Int) = WorkshopItem(
+        publishedFileId = publishedfileid,
+        appId = if (consumerAppid != 0) consumerAppid else appId,
+        title = title.ifEmpty { publishedfileid.toString() },
+        fileSizeBytes = fileSize,
+        manifestId = hcontentFile,
+        timeUpdated = timeUpdated.toLong(),
+        fileUrl = fileUrl ?: "",
+        fileName = filename ?: "",
+        previewUrl = previewUrl ?: "",
+        description = fileDescription ?: "",
+        tags = tagsList
+            ?.mapNotNull { tag -> tag.tag?.takeIf { it.isNotBlank() } }
+            ?.joinToString(",")
+            ?: "",
+    )
 
     /**
      * Deletes workshop content directories for mods that are no longer subscribed.
@@ -352,6 +356,127 @@ object WorkshopManager {
         val partialDir = File(itemDir.parentFile, "${itemDir.name}.partial")
         if (completeMarkerOf(itemDir).isFile && !partialDir.exists()) {
             File(itemDir, DEPOT_DOWNLOADER_DIR).deleteRecursively()
+        }
+    }
+
+    // ── Mods a running game subscribes to or unsubscribes from (Steam Relay) ──
+
+    /** What a running game gets to know about one of its mods. [path] is a Windows path. */
+    data class InstalledItem(
+        val path: String,
+        val title: String,
+        val sizeBytes: Long,
+        val fileName: String,
+        val fileSizeBytes: Long,
+        val manifestId: Long,
+        val timeUpdated: Long,
+    )
+
+    /**
+     * Downloads one item for the game that's running, unless it's there already. Null if that didn't work.
+     *
+     * Only the item's folder changes. Mods that have to go into the game's own folders get there at the next launch,
+     * with [checkForWorkshopUpdates].
+     */
+    suspend fun installForRunningGame(
+        context: Context,
+        appId: Int,
+        item: WorkshopItem,
+        steamClient: SteamClient,
+        onBytes: (Long) -> Unit,
+    ): InstalledItem? {
+        val workshopContentDir = getWorkshopContentDir(getContainerWinePrefix(context, appId), appId)
+        if (getItemsNeedingSync(listOf(item), workshopContentDir).isNotEmpty()) {
+            checkDiskSpace(workshopContentDir, item.fileSizeBytes * 2)?.let {
+                Timber.tag(TAG).e(it)
+                return null
+            }
+            val downloaded = downloadItems(
+                items = listOf(item),
+                steamClient = steamClient,
+                licenses = SteamService.getLicensesFromDb(),
+                workshopContentDir = workshopContentDir,
+                onItemProgress = { _, _, _ -> },
+                onBytesProgress = { bytes, _ -> onBytes(bytes) },
+            )
+            if (downloaded != 1) return null
+            runPostProcessing(listOf(item), listOf(item), workshopContentDir)
+        }
+        return installedItem(item, workshopContentDir)
+    }
+
+    internal fun installedItem(item: WorkshopItem, workshopContentDir: File): InstalledItem? {
+        val itemDir = File(workshopContentDir, item.publishedFileId.toString())
+        invalidWorkshopPayloadReason(itemDir, item)?.let {
+            Timber.tag(TAG).w("Item ${item.publishedFileId} isn't usable: $it")
+            return null
+        }
+        val contentFile = workshopPayloadFiles(itemDir).firstOrNull()
+        return InstalledItem(
+            path = toWindowsPath(itemDir.absolutePath) ?: return null,
+            title = item.title,
+            sizeBytes = workshopPayloadSize(itemDir),
+            fileName = contentFile?.name.orEmpty(),
+            fileSizeBytes = contentFile?.length() ?: 0L,
+            manifestId = item.manifestId,
+            timeUpdated = item.timeUpdated,
+        )
+    }
+
+    private const val REMOVE_AFTER_GAME = "remove_after_game"
+
+    // workshop/gamenative/<appId>/, next to the items' own folders
+    private fun removalList(workshopContentDir: File): File =
+        File(itemStateDir(File(workshopContentDir, "0")).parentFile, REMOVE_AFTER_GAME)
+
+    internal fun itemsToRemove(workshopContentDir: File): Set<Long> =
+        removalList(workshopContentDir).takeIf { it.isFile }?.let { parseEnabledIds(it.readText()) }.orEmpty()
+
+    /** A game can still be using a mod it unsubscribed from, so its files stay until [removeMarkedItems]. */
+    internal fun markForRemoval(workshopContentDir: File, itemId: Long, remove: Boolean) {
+        val marked = itemsToRemove(workshopContentDir)
+        val now = if (remove) marked + itemId else marked - itemId
+        if (now == marked) return
+        val list = removalList(workshopContentDir)
+        if (now.isEmpty()) {
+            list.delete()
+        } else {
+            list.parentFile?.mkdirs()
+            list.writeText(now.joinToString(","))
+        }
+    }
+
+    fun markForRemoval(context: Context, appId: Int, itemId: Long, remove: Boolean) =
+        markForRemoval(getWorkshopContentDir(getContainerWinePrefix(context, appId), appId), itemId, remove)
+
+    /** Deletes what a game unsubscribed from. For after the game, and before the next launch in case the app was killed. */
+    suspend fun removeMarkedItems(context: Context, appId: Int) = withContext(Dispatchers.IO) {
+        val workshopContentDir = getWorkshopContentDir(getContainerWinePrefix(context, appId), appId)
+        val marked = itemsToRemove(workshopContentDir)
+        if (marked.isEmpty()) return@withContext
+        val dao = SteamService.instance?.appDao ?: return@withContext // can't tell which ones to keep, so next time
+        val enabled = parseEnabledIds(dao.getEnabledWorkshopItemIds(appId))
+        Timber.tag(TAG).i("Removing workshop items ${marked - enabled} of appId=$appId")
+        if (enabled.isEmpty()) {
+            // the last one is gone: without mods nothing cleans up at the next launch
+            deleteWorkshopMods(
+                context = context,
+                containerId = "STEAM_$appId",
+                gameRootDir = File(SteamService.getAppDirPath(appId)),
+                gameName = SteamService.getAppInfoOf(appId)?.name ?: "",
+            )
+        } else {
+            removeItems(workshopContentDir, marked - enabled)
+        }
+        removalList(workshopContentDir).delete()
+    }
+
+    internal fun removeItems(workshopContentDir: File, itemIds: Set<Long>) {
+        itemIds.forEach { id ->
+            val itemDir = File(workshopContentDir, id.toString())
+            deleteDirectoryTreeNoFollow(itemDir)
+            deleteDirectoryTreeNoFollow(File(workshopContentDir, "$id.partial"))
+            deleteItemState(itemDir)
         }
     }
 
