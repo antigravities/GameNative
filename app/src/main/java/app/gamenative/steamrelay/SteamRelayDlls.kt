@@ -14,7 +14,7 @@ object SteamRelayDlls {
     private const val TAG = "SteamRelay"
 
     /** Named after the gbe_fork-hub tag it was built from, so a new build gets installed over an old one. */
-    internal const val ARCHIVE = "steam_relay/gbe_fork-hub-20270102d.txz"
+    internal const val ARCHIVE = "steam_relay/gbe_fork-hub-20270102e.txz"
 
     /** Next to the dlls while they're ours: [ARCHIVE], or [INSTALLING] if that didn't finish. */
     private const val MARKER = ".gamenative_steam_relay"
