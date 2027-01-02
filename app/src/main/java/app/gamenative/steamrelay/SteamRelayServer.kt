@@ -1,5 +1,6 @@
 package app.gamenative.steamrelay
 
+import `in`.dragonbra.javasteam.enums.EResult
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.Application
@@ -11,12 +12,14 @@ import io.ktor.server.engine.EmbeddedServer
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.request.receiveText
 import io.ktor.server.response.respondBytes
+import io.ktor.server.response.respondOutputStream
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
 import io.ktor.util.AttributeKey
+import java.io.OutputStream
 import java.security.MessageDigest
 import java.security.SecureRandom
 import kotlinx.coroutines.CancellationException
@@ -42,7 +45,7 @@ import timber.log.Timber
 /**
  * Lets the Steam emulator inside Wine make some Steam calls on the real account: our gbe_fork build sends them here,
  * and [SteamInventoryRelay], [SteamTicketRelay], [SteamLeaderboardRelay], [SteamFriendsRelay], [SteamUserStatsRelay],
- * [SteamRichPresenceRelay] and [SteamProfileRelay] ask Steam over the app's login.
+ * [SteamRichPresenceRelay], [SteamProfileRelay] and [SteamWorkshopRelay] ask Steam over the app's login.
  *
  * Runs only while a game that opted in is running, on 127.0.0.1, with a new key for every launch, and only answers for
  * that game. The paths are the same as classic-steam-hub's, so the emulator doesn't need to know which one it talks to.
@@ -56,7 +59,7 @@ object SteamRelayServer {
     private val FEATURES = listOf(
         "inventory", "session-tickets", "webapi-tickets", "encrypted-tickets", "leaderboards", "personas", "friends",
         "user-stats", "current-players", "rich-presence", "steam-levels", "nicknames",
-        "achievement-percentages", "global-stats",
+        "achievement-percentages", "global-stats", "workshop",
     )
 
     /** What the emulator needs to find the server. */
@@ -66,8 +69,8 @@ object SteamRelayServer {
 
     private val LOG = AttributeKey<SteamRelayLog>("SteamRelayLog")
 
-    /** What goes back to the emulator, and what the log says about it. [image] is sent instead of [json] if there is one. */
-    private class Answer(val json: String, val summary: String, val image: ByteArray? = null)
+    /** What goes back to the emulator, and what the log says about it. [image] or [file] is sent instead of [json] if there is one. */
+    private class Answer(val json: String, val summary: String, val image: ByteArray? = null, val file: (suspend (OutputStream) -> Unit)? = null)
 
     /** Steam answered that there is no such thing. */
     private class NotThereException(message: String) : Exception(message)
@@ -98,6 +101,7 @@ object SteamRelayServer {
         userStats: SteamUserStatsRelay = SteamUserStatsRelay(JavaSteamUserStatsApi()),
         richPresence: SteamRichPresenceRelay = SteamRichPresenceRelay(JavaSteamRichPresenceApi()),
         profiles: SteamProfileRelay = SteamProfileRelay(JavaSteamProfileApi()),
+        workshop: SteamWorkshopRelay = SteamWorkshopRelay(JavaSteamWorkshopApi()),
         log: SteamRelayLog = SteamRelayLog(null),
         cancelled: () -> Boolean = { false },
     ): Session? {
@@ -106,7 +110,7 @@ object SteamRelayServer {
 
         val key = ByteArray(32).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
         val server = embeddedServer(CIO, port = 0, host = HOST) {
-            relayModule(appId, key, inventory, tickets, leaderboards, friends, userStats, richPresence, profiles, log)
+            relayModule(appId, key, inventory, tickets, leaderboards, friends, userStats, richPresence, profiles, workshop, log)
         }
         val port = try {
             server.start(wait = false)
@@ -169,6 +173,7 @@ object SteamRelayServer {
         userStats: SteamUserStatsRelay,
         richPresence: SteamRichPresenceRelay,
         profiles: SteamProfileRelay,
+        workshop: SteamWorkshopRelay,
         log: SteamRelayLog,
     ) {
         intercept(ApplicationCallPipeline.Plugins) {
@@ -476,6 +481,50 @@ object SteamRelayServer {
                     Answer(json.toString(), "result ${answer.result}, ${answer.stats.size} stats")
                 }
             }
+            post("/api/apps/{app}/workshop/query") {
+                call.steamCall(appId) {
+                    val query = call.receiveJson()
+                    val found = workshop.query(appId, query)
+                    val json = buildJsonObject {
+                        put("result", found.result)
+                        put("total", found.total)
+                        put("nextCursor", found.cursor)
+                        put("items", SteamWorkshopRelay.json(found.items))
+                    }
+                    val kind = query["kind"]?.jsonPrimitive?.content
+                    Answer(json.toString(), "$kind, result ${found.result}, ${found.items.size} of ${found.total} items")
+                }
+            }
+            get("/api/workshop/{item}/vote") {
+                call.steamCall(appId = null) {
+                    val vote = workshop.vote(call.parameters["item"].orEmpty().toULong().toLong())
+                    val json = buildJsonObject {
+                        put("up", vote.up)
+                        put("down", vote.down)
+                    }
+                    Answer(json.toString(), if (vote.up) "up" else if (vote.down) "down" else "no vote")
+                }
+            }
+            get("/api/ugc/{handle}") {
+                call.steamCall(appId = null) {
+                    val file = workshop.file(call.parameters["handle"].orEmpty().toULong().toLong())
+                    val json = buildJsonObject {
+                        put("result", file.result)
+                        put("appId", file.appId)
+                        put("owner", file.owner)
+                        put("fileName", file.name)
+                        put("size", file.size)
+                    }
+                    Answer(json.toString(), "result ${file.result}, ${file.size} bytes")
+                }
+            }
+            get("/api/ugc/{handle}/file") {
+                call.steamCall(appId = null) {
+                    val file = workshop.file(call.parameters["handle"].orEmpty().toULong().toLong())
+                    if (file.result != EResult.OK.code()) throw NotThereException("Steam said EResult ${file.result}")
+                    Answer("", "${file.size} bytes", file = { workshop.download(file, it) })
+                }
+            }
             route("/api/apps/{app}/inventory") {
                 get("/definitions") { call.steamCall(appId) { inventory.definitions(appId).let { Answer(it, "${it.length} characters") } } }
                 get("/items") { call.inventoryCall(appId) { inventory.items(appId) } }
@@ -583,6 +632,17 @@ object SteamRelayServer {
         } catch (e: Exception) {
             Timber.tag(TAG).w(e, "%s failed", request.local.uri)
             return fail(HttpStatusCode.BadGateway, e.message)
+        }
+        if (answer.file != null) {
+            try {
+                respondOutputStream(ContentType.Application.OctetStream) { answer.file.invoke(this) }
+                logCall(HttpStatusCode.OK, answer.summary, took())
+            } catch (e: NoSteamAnswerException) {
+                // it has started already, so this cuts it off. The emulator knows how long it should be.
+                logCall(HttpStatusCode.OK, "${answer.summary}, but ${e.message}", took())
+                throw e
+            }
+            return
         }
         logCall(HttpStatusCode.OK, answer.summary, took(), repeated)
         if (answer.image != null) respondBytes(answer.image, ContentType.Image.JPEG) else respondJson(answer.json)
