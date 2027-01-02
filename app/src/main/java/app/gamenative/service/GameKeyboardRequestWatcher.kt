@@ -15,7 +15,7 @@ import kotlinx.coroutines.withContext
 import timber.log.Timber
 
 /**
- * Follows keyboard requests from a game running under the headless Steam host, so the app can open
+ * Follows keyboard requests from a game, see [GameKeyboardSource] for where they come from, so the app can open
  * the on-screen keyboard or a text prompt when the game asks for one. Runs for the whole game session.
  */
 object GameKeyboardRequestWatcher {
@@ -23,6 +23,9 @@ object GameKeyboardRequestWatcher {
     private const val POLL_INTERVAL_MS = 500L
 
     private var scope: CoroutineScope? = null
+
+    @Volatile
+    private var source: GameKeyboardSource = SteamHostKeyboardSource
 
     /** The game's current request, or null before the host first answers. */
     var request by mutableStateOf<SteamHostKeyboardRequest?>(null)
@@ -36,14 +39,15 @@ object GameKeyboardRequestWatcher {
     @Volatile
     var keyboardOpenedForGame = false
 
-    fun start() {
+    fun start(from: GameKeyboardSource = SteamHostKeyboardSource) {
         stop()
+        source = from
         answeredSeq = -1L
         val pollScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
         scope = pollScope
         pollScope.launch {
             while (isActive) {
-                when (val poll = SteamOverlayClient.pollKeyboardRequest()) {
+                when (val poll = from.poll()) {
                     is SteamHostKeyboardPoll.State -> withContext(Dispatchers.Main) { publish(poll.request) }
                     SteamHostKeyboardPoll.Unsupported -> {
                         Timber.i("GameKeyboardRequestWatcher: host has no keyboard requests, stopping")
@@ -66,7 +70,7 @@ object GameKeyboardRequestWatcher {
     /** Sends the text the player typed into the game's prompt. False when the host did not get it. */
     suspend fun submitText(seq: Long, text: String): Boolean {
         keepGameRunning()
-        val ok = SteamOverlayClient.submitKeyboardText(seq, text)
+        val ok = source.submitText(seq, text)
         if (ok) markAnswered(seq)
         return ok
     }
@@ -77,7 +81,7 @@ object GameKeyboardRequestWatcher {
      */
     suspend fun close(seq: Long, resumeGame: Boolean = true): Boolean {
         if (resumeGame) keepGameRunning()
-        val ok = SteamOverlayClient.closeKeyboardRequest(seq)
+        val ok = source.close(seq)
         if (ok) markAnswered(seq)
         return ok
     }

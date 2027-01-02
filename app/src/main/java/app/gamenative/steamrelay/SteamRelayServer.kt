@@ -33,11 +33,13 @@ import kotlinx.serialization.json.add
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import timber.log.Timber
@@ -63,8 +65,12 @@ object SteamRelayServer {
     )
 
     /** What the emulator needs to find the server. */
-    data class Session(val url: String, val key: String) {
-        fun env(): Map<String, String> = mapOf("GBE_CLASSIC_HUB_URL" to url, "GBE_CLASSIC_HUB_KEY" to key)
+    data class Session(val url: String, val key: String, val bigPicture: Boolean = false) {
+        fun env(): Map<String, String> = buildMap {
+            put("GBE_CLASSIC_HUB_URL", url)
+            put("GBE_CLASSIC_HUB_KEY", key)
+            if (bigPicture) put("GBE_CLASSIC_HUB_BIG_PICTURE", "1")
+        }
     }
 
     private val LOG = AttributeKey<SteamRelayLog>("SteamRelayLog")
@@ -92,6 +98,9 @@ object SteamRelayServer {
      *
      * [cancelled] is the launch's cancel flag. Exiting sets it before calling [stop], so a launch that gets here after
      * its exit doesn't leave a server behind or replace a newer launch's.
+     *
+     * With a [keyboard] the game can ask the player for text. The emulator then also says that Steam is in Big Picture
+     * mode, because many games only ask in that mode.
      */
     fun start(
         appId: Int,
@@ -104,6 +113,7 @@ object SteamRelayServer {
         richPresence: SteamRichPresenceRelay = SteamRichPresenceRelay(JavaSteamRichPresenceApi()),
         profiles: SteamProfileRelay = SteamProfileRelay(JavaSteamProfileApi()),
         log: SteamRelayLog = SteamRelayLog(null),
+        keyboard: RelayKeyboard? = null,
         cancelled: () -> Boolean = { false },
     ): Session? {
         stop(unless = cancelled)
@@ -111,7 +121,7 @@ object SteamRelayServer {
 
         val key = ByteArray(32).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
         val server = embeddedServer(CIO, port = 0, host = HOST) {
-            relayModule(appId, key, inventory, tickets, leaderboards, friends, userStats, richPresence, profiles, workshop, log)
+            relayModule(appId, key, inventory, tickets, leaderboards, friends, userStats, richPresence, profiles, workshop, keyboard, log)
         }
         val port = try {
             server.start(wait = false)
@@ -132,7 +142,7 @@ object SteamRelayServer {
         Timber.tag(TAG).i("serving app %d on %s:%d", appId, HOST, port)
         log.begin("Steam Relay for app $appId")
         log.line("waiting for the game")
-        return Session("http://$HOST:$port", key)
+        return Session("http://$HOST:$port", key, bigPicture = keyboard != null)
     }
 
     /**
@@ -176,8 +186,10 @@ object SteamRelayServer {
         richPresence: SteamRichPresenceRelay,
         profiles: SteamProfileRelay,
         workshop: SteamWorkshopRelay,
+        keyboard: RelayKeyboard?,
         log: SteamRelayLog,
     ) {
+        val features = if (keyboard == null) FEATURES else FEATURES + "keyboard"
         intercept(ApplicationCallPipeline.Plugins) {
             call.attributes.put(LOG, log)
             val given = call.request.headers[KEY_HEADER].orEmpty()
@@ -189,8 +201,8 @@ object SteamRelayServer {
         }
         routing {
             get("/api/capabilities") {
-                call.logCall(HttpStatusCode.OK, FEATURES.joinToString())
-                call.respondJson(buildJsonObject { putJsonArray("features") { FEATURES.forEach { add(it) } } }.toString())
+                call.logCall(HttpStatusCode.OK, features.joinToString())
+                call.respondJson(buildJsonObject { putJsonArray("features") { features.forEach { add(it) } } }.toString())
             }
             route("/api/apps/{app}") {
                 post("/session-ticket") { call.ticketCall(appId) { tickets.session(appId) } }
@@ -548,6 +560,49 @@ object SteamRelayServer {
                     val file = workshop.file(call.parameters["handle"].orEmpty().toULong().toLong())
                     if (file.result != EResult.OK.code()) throw NotThereException("Steam said EResult ${file.result}")
                     Answer("", "${file.size} bytes", file = { workshop.download(file, it) })
+                }
+            }
+            if (keyboard != null) {
+                post("/api/keyboard") {
+                    call.steamCall(appId = null) {
+                        val body = call.receiveJson()
+                        fun text(name: String) = body[name]?.jsonPrimitive?.contentOrNull.orEmpty()
+                        val kind = text("kind")
+                        val id = when (kind) {
+                            "text" -> keyboard.askForText(
+                                body.int("inputMode"),
+                                body.int("lineMode"),
+                                body["maxChars"]?.jsonPrimitive?.longOrNull ?: 0,
+                                text("description"),
+                                text("existingText"),
+                            )
+                            "keyboard" -> keyboard.askForKeyboard(body.int("mode"), body.int("x"), body.int("y"), body.int("width"), body.int("height"))
+                            else -> throw IllegalArgumentException("no such kind of keyboard")
+                        }
+                        Answer(buildJsonObject { put("id", id) }.toString(), "$kind $id")
+                    }
+                }
+                get("/api/keyboard/{id}") {
+                    call.steamCall(appId = null, repeated = true) {
+                        // no texts in the log, it can be a password
+                        when (val state = keyboard.state(call.parameters["id"].orEmpty().toLong())) {
+                            RelayKeyboard.State.Open -> Answer("""{"state":"open"}""", "open")
+                            RelayKeyboard.State.Closed -> Answer("""{"state":"closed"}""", "closed")
+                            is RelayKeyboard.State.Submitted -> Answer(
+                                buildJsonObject {
+                                    put("state", "submitted")
+                                    put("text", state.text)
+                                }.toString(),
+                                "submitted",
+                            )
+                        }
+                    }
+                }
+                post("/api/keyboard/{id}/dismiss") {
+                    call.steamCall(appId = null) {
+                        keyboard.dismiss(call.parameters["id"].orEmpty().toLong())
+                        Answer("{}", "the game closed it")
+                    }
                 }
             }
             route("/api/apps/{app}/inventory") {
