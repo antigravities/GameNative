@@ -75,6 +75,32 @@ class WorkshopManagerTest {
         file.writeText("content")
     }
 
+    @Test
+    fun `items to remove after the game`() {
+        listOf(1L, 2L, 3L).forEach { markComplete(it); addContent(it) }
+        WorkshopManager.markForRemoval(workshopContentDir, 1, true)
+        WorkshopManager.markForRemoval(workshopContentDir, 2, true)
+        WorkshopManager.markForRemoval(workshopContentDir, 2, false)
+        assertEquals(setOf(1L), WorkshopManager.itemsToRemove(workshopContentDir))
+        WorkshopManager.removeItems(workshopContentDir, setOf(1L))
+        assertEquals(listOf("2", "3"), workshopContentDir.list()?.sorted())
+        assertFalse(markerFile(1).exists())
+        assertTrue(markerFile(2).exists())
+        WorkshopManager.markForRemoval(workshopContentDir, 1, false)
+        assertEquals(emptySet<Long>(), WorkshopManager.itemsToRemove(workshopContentDir))
+    }
+
+    @Test
+    fun `an installed item has its windows path and size`() {
+        val dir = File(tempDir, "drive_c/Steam/workshop/content/480/7").apply { mkdirs() }
+        assertEquals(null, WorkshopManager.installedItem(makeItem(7), dir.parentFile!!))
+        File(dir, "character.json").writeText("12345")
+        val installed = WorkshopManager.installedItem(makeItem(7, manifestId = 9), dir.parentFile!!)!!
+        assertEquals("C:\\Steam\\workshop\\content\\480\\7", installed.path)
+        assertEquals(listOf(5L, 5L, 9L, 1000L), listOf(installed.sizeBytes, installed.fileSizeBytes, installed.manifestId, installed.timeUpdated))
+        assertEquals("character.json", installed.fileName)
+    }
+
     private fun writeZipPayload(file: File, entryName: String = "inside.txt") {
         file.parentFile?.mkdirs()
         ZipOutputStream(file.outputStream()).use { zip ->

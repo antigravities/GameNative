@@ -242,6 +242,10 @@ class SteamRelayServerTest {
         override suspend fun userFiles(request: CPublishedFile_GetUserFiles_Request) = WorkshopItems(1, 0, "", emptyList()).also { lists += request }
         override suspend fun details(request: CPublishedFile_GetDetails_Request) = WorkshopItems(1, 1, "", listOf(item)).also { detailCalls += request }
         override suspend fun vote(itemId: Long) = WorkshopVote(up = itemId == 5L, down = false)
+        var changeResult = 1
+        override suspend fun setVote(itemId: Long, up: Boolean) = changeResult.also { log += "vote $itemId $up" }
+        override suspend fun setSubscribed(appId: Int, itemId: Long, subscribed: Boolean) = changeResult.also { log += "subscribed $appId $itemId $subscribed" }
+        override suspend fun setFavorite(appId: Int, itemId: Long, favorite: Boolean) = changeResult.also { log += "favorite $appId $itemId $favorite" }
         override suspend fun file(handle: Long): SharedFile {
             log += "file ${handle.toULong()}"
             return if (handle == HANDLE.toLong()) SharedFile(1, APP, STRANGER, "a.xml", 5, "http://x/y") else SharedFile(9, 0, 0, "", 0, "")
@@ -254,6 +258,24 @@ class SteamRelayServerTest {
         }
     }
 
+    private class FakeMods : WorkshopMods {
+        val ticked = java.util.Collections.synchronizedSet(mutableSetOf<Long>())
+        val later = java.util.Collections.synchronizedSet(mutableSetOf<Long>())
+        val removed = java.util.concurrent.CompletableFuture<Set<Long>>()
+        val finish = kotlinx.coroutines.CompletableDeferred<Boolean>()
+
+        override suspend fun isTicked(appId: Int, itemId: Long) = itemId in ticked
+        override suspend fun tick(appId: Int, itemId: Long, ticked: Boolean) { if (ticked) this.ticked += itemId else this.ticked -= itemId }
+        override suspend fun removeLater(appId: Int, itemId: Long, remove: Boolean) { if (remove) later += itemId else later -= itemId }
+        override suspend fun removeMarked(appId: Int) { removed.complete(later.toSet()) }
+        override suspend fun install(appId: Int, item: app.gamenative.workshop.WorkshopItem, onBytes: (Long) -> Unit): app.gamenative.workshop.WorkshopManager.InstalledItem? {
+            onBytes(1000)
+            if (!finish.await()) return null
+            return app.gamenative.workshop.WorkshopManager.InstalledItem("C:\\mods\\${item.publishedFileId}", item.title, 12, "a.xml", 5, item.manifestId, item.timeUpdated)
+        }
+    }
+
+    private val mods = FakeMods()
     private val steam = FakeSteam()
     private val richPresence = FakeRichPresence()
     private val profiles = FakeProfiles()
@@ -267,8 +289,8 @@ class SteamRelayServerTest {
 
     @Before
     fun start() {
-        session = SteamRelayServer.start(APP, SteamInventoryRelay(steam, checkDelayMs = 1), SteamTicketRelay(tickets, limitRetryMs = 1, limitRetries = 2),
-            SteamLeaderboardRelay(boards, nameWaitMs = 200), SteamFriendsRelay(friends, infoWaitMs = 200), SteamUserStatsRelay(userStats), SteamRichPresenceRelay(richPresence), SteamProfileRelay(profiles), SteamWorkshopRelay(workshop), SteamRelayLog(logFile))!!
+        session = SteamRelayServer.start(APP, SteamWorkshopRelay(workshop, mods), SteamInventoryRelay(steam, checkDelayMs = 1), SteamTicketRelay(tickets, limitRetryMs = 1, limitRetries = 2),
+            SteamLeaderboardRelay(boards, nameWaitMs = 200), SteamFriendsRelay(friends, infoWaitMs = 200), SteamUserStatsRelay(userStats), SteamRichPresenceRelay(richPresence), SteamProfileRelay(profiles), SteamRelayLog(logFile))!!
     }
 
     @After
@@ -336,7 +358,7 @@ class SteamRelayServerTest {
         assertEquals(
             listOf("inventory", "session-tickets", "webapi-tickets", "encrypted-tickets", "leaderboards", "personas", "friends",
                 "user-stats", "current-players", "rich-presence", "steam-levels", "nicknames",
-                "achievement-percentages", "global-stats", "workshop"),
+                "achievement-percentages", "global-stats", "workshop", "workshop-votes", "workshop-subscriptions"),
             json(request("/api/capabilities")).getValue("features").jsonArray.map { it.jsonPrimitive.content },
         )
     }
@@ -682,6 +704,77 @@ class SteamRelayServerTest {
         assertEquals(400, request("/api/workshop/x/vote").first)
     }
 
+    private val item = "/api/apps/$APP/workshop/498624231"
+
+    private fun installed(state: String): JsonObject {
+        repeat(200) {
+            val now = json(request("$item/install"))
+            if (now.text("state") == state) return now
+            Thread.sleep(10)
+        }
+        throw AssertionError("never $state, it's ${request("$item/install").second}")
+    }
+
+    @Test
+    fun `subscribing ticks and installs a mod`() {
+        assertEquals("""{"state":"none"}""", request("$item/install").second)
+        assertEquals("""{"result":1}""", request("$item/subscribe", "{}").second)
+        assertEquals(setOf(498624231L) to emptySet<Long>(), mods.ticked.toSet() to mods.later.toSet())
+        installed("working").let { assertTrue("$it", it.text("total") in listOf("0", "5000000000")) }
+        mods.finish.complete(true)
+        val done = installed("installed")
+        assertEquals(
+            listOf("C:\\mods\\498624231", "Höhle", "12", "a.xml", "5", "$HANDLE"),
+            listOf("path", "title", "size", "fileName", "fileSize", "manifest").map { done.text(it) },
+        )
+
+        assertEquals("""{"result":1}""", request("$item/unsubscribe", "{}").second)
+        assertEquals(emptySet<Long>() to setOf(498624231L), mods.ticked.toSet() to mods.later.toSet())
+        assertEquals("""{"state":"none"}""", request("$item/install").second)
+        assertEquals(listOf("subscribed $APP 498624231 true", "subscribed $APP 498624231 false"), workshop.log.toList())
+        assertTrue(!mods.removed.isDone)
+        SteamRelayServer.stop()
+        assertEquals(setOf(498624231L), mods.removed.get(15, java.util.concurrent.TimeUnit.SECONDS))
+    }
+
+    @Test
+    fun `a download without subscribing is only for this game session`() {
+        assertEquals("""{"result":1}""", request("$item/download", "{}").second)
+        assertEquals(emptySet<Long>() to setOf(498624231L), mods.ticked.toSet() to mods.later.toSet())
+        mods.finish.complete(false)
+        installed("failed")
+        assertTrue("$workshop", workshop.log.isEmpty())
+    }
+
+    @Test
+    fun `a stopped game doesn't wait for a download`() {
+        request("$item/subscribe", "{}")
+        installed("working")
+        SteamRelayServer.stop()
+        assertEquals(emptySet<Long>(), mods.removed.get(15, java.util.concurrent.TimeUnit.SECONDS))
+        assertEquals(setOf(498624231L), mods.ticked.toSet())
+    }
+
+    @Test
+    fun `nothing changes here when steam refuses`() {
+        workshop.changeResult = 15
+        assertEquals("""{"result":15}""", request("$item/subscribe", "{}").second)
+        assertEquals("""{"state":"none"}""", request("$item/install").second)
+        mods.ticked += 498624231L
+        assertEquals("""{"result":15}""", request("$item/unsubscribe", "{}").second)
+        assertEquals(setOf(498624231L) to emptySet<Long>(), mods.ticked.toSet() to mods.later.toSet())
+        assertEquals(404, request("/api/apps/480/workshop/498624231/subscribe", "{}").first)
+    }
+
+    @Test
+    fun `voting and favorites`() {
+        assertEquals("""{"result":1}""", request("/api/workshop/5/vote", """{"up":false}""").second)
+        assertEquals("""{"result":1}""", request("$item/favorite", """{"add":true}""").second)
+        assertEquals(listOf("vote 5 false", "favorite $APP 498624231 true"), workshop.log.toList())
+        listOf("{}", """{"up":"x"}""").forEach { assertEquals(it, 400, request("/api/workshop/5/vote", it).first) }
+        assertEquals(400, request("$item/favorite", "{}").first)
+    }
+
     @Test
     fun `shared files come by their handle`() {
         assertEquals("""{"result":1,"appId":$APP,"owner":$STRANGER,"fileName":"a.xml","size":5}""", request("/api/ugc/$HANDLE").second)
@@ -811,7 +904,7 @@ class SteamRelayServerTest {
 
     @Test
     fun `a launch that was cancelled doesn't start or replace a server`() {
-        assertNull(SteamRelayServer.start(480, SteamInventoryRelay(steam), cancelled = { true }))
+        assertNull(SteamRelayServer.start(480, SteamWorkshopRelay(workshop, mods), SteamInventoryRelay(steam), cancelled = { true }))
         SteamRelayServer.stop(unless = { true })
         assertEquals(200, request("/api/capabilities").first)
     }

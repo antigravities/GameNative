@@ -59,7 +59,7 @@ object SteamRelayServer {
     private val FEATURES = listOf(
         "inventory", "session-tickets", "webapi-tickets", "encrypted-tickets", "leaderboards", "personas", "friends",
         "user-stats", "current-players", "rich-presence", "steam-levels", "nicknames",
-        "achievement-percentages", "global-stats", "workshop",
+        "achievement-percentages", "global-stats", "workshop", "workshop-votes", "workshop-subscriptions",
     )
 
     /** What the emulator needs to find the server. */
@@ -81,6 +81,7 @@ object SteamRelayServer {
         val inventory: SteamInventoryRelay,
         val tickets: SteamTicketRelay,
         val richPresence: SteamRichPresenceRelay,
+        val workshop: SteamWorkshopRelay,
     )
 
     private var running: Running? = null // guarded by this object's lock, which is never held while waiting
@@ -94,6 +95,7 @@ object SteamRelayServer {
      */
     fun start(
         appId: Int,
+        workshop: SteamWorkshopRelay,
         inventory: SteamInventoryRelay = SteamInventoryRelay(JavaSteamInventoryApi()),
         tickets: SteamTicketRelay = SteamTicketRelay(JavaSteamTicketApi()),
         leaderboards: SteamLeaderboardRelay = SteamLeaderboardRelay(JavaSteamLeaderboardApi()),
@@ -101,7 +103,6 @@ object SteamRelayServer {
         userStats: SteamUserStatsRelay = SteamUserStatsRelay(JavaSteamUserStatsApi()),
         richPresence: SteamRichPresenceRelay = SteamRichPresenceRelay(JavaSteamRichPresenceApi()),
         profiles: SteamProfileRelay = SteamProfileRelay(JavaSteamProfileApi()),
-        workshop: SteamWorkshopRelay = SteamWorkshopRelay(JavaSteamWorkshopApi()),
         log: SteamRelayLog = SteamRelayLog(null),
         cancelled: () -> Boolean = { false },
     ): Session? {
@@ -122,7 +123,7 @@ object SteamRelayServer {
         }
 
         val published = synchronized(this) {
-            if (cancelled()) false else true.also { running = Running(appId, server, inventory, tickets, richPresence) }
+            if (cancelled()) false else true.also { running = Running(appId, server, inventory, tickets, richPresence, workshop) }
         }
         if (!published) {
             stopInBackground(server)
@@ -144,7 +145,7 @@ object SteamRelayServer {
             if (unless()) null else running.also { running = null }
         } ?: return
         stopped.inventory.close()
-        stopInBackground(stopped.server, stopped.tickets)
+        stopInBackground(stopped.server, stopped)
     }
 
     /** For after Steam was told that [appId] is being played. Does nothing if that game doesn't use the relay. */
@@ -153,11 +154,12 @@ object SteamRelayServer {
     }
 
     // Stopping waits for open calls, and exiting a game happens on the main thread.
-    private fun stopInBackground(server: EmbeddedServer<*, *>, tickets: SteamTicketRelay? = null) {
+    private fun stopInBackground(server: EmbeddedServer<*, *>, stopped: Running? = null) {
         Thread(
             {
-                tickets?.close()
+                stopped?.tickets?.close()
                 runCatching { server.stop(500, 2_000) }
+                stopped?.run { runBlocking { workshop.close(appId) } }
             },
             "steam-relay-stop",
         ).start()
@@ -505,6 +507,29 @@ object SteamRelayServer {
                     Answer(json.toString(), if (vote.up) "up" else if (vote.down) "down" else "no vote")
                 }
             }
+            post("/api/workshop/{item}/vote") {
+                call.steamCall(appId = null) {
+                    val up = call.receiveJson().flag("up")
+                    changed(workshop.setVote(call.item(), up), if (up) "up" else "down")
+                }
+            }
+            route("/api/apps/{app}/workshop/{item}") {
+                post("/favorite") {
+                    call.steamCall(appId) {
+                        val add = call.receiveJson().flag("add")
+                        changed(workshop.setFavorite(appId, call.item(), add), if (add) "added" else "removed")
+                    }
+                }
+                post("/subscribe") { call.steamCall(appId) { changed(workshop.subscribe(appId, call.item()), "subscribed") } }
+                post("/unsubscribe") { call.steamCall(appId) { changed(workshop.unsubscribe(appId, call.item()), "unsubscribed") } }
+                post("/download") {
+                    call.steamCall(appId) {
+                        workshop.install(appId, call.item())
+                        changed(EResult.OK.code(), "started")
+                    }
+                }
+                get("/install") { call.steamCall(appId, repeated = true) { installAnswer(workshop.installState(call.item())) } }
+            }
             get("/api/ugc/{handle}") {
                 call.steamCall(appId = null) {
                     val file = workshop.file(call.parameters["handle"].orEmpty().toULong().toLong())
@@ -558,6 +583,41 @@ object SteamRelayServer {
             }
         }
     }
+
+    private fun changed(result: Int, what: String) =
+        Answer(buildJsonObject { put("result", result) }.toString(), if (result == EResult.OK.code()) what else "result $result")
+
+    private fun installAnswer(install: WorkshopInstall): Answer = when (install) {
+        WorkshopInstall.None -> Answer("""{"state":"none"}""", "nothing to install")
+        WorkshopInstall.Failed -> Answer("""{"state":"failed"}""", "failed")
+        is WorkshopInstall.Working -> Answer(
+            buildJsonObject {
+                put("state", "working")
+                put("done", install.done)
+                put("total", install.total)
+            }.toString(),
+            "working", // the same until it's finished, so the log has it once
+        )
+        is WorkshopInstall.Installed -> Answer(
+            buildJsonObject {
+                val item = install.item
+                put("state", "installed")
+                put("path", item.path)
+                put("title", item.title)
+                put("size", item.sizeBytes)
+                put("fileName", item.fileName)
+                put("fileSize", item.fileSizeBytes)
+                put("updated", item.timeUpdated)
+                put("manifest", item.manifestId.toULong().toString()) // doesn't fit in a JSON number
+            }.toString(),
+            "installed, ${install.item.sizeBytes} bytes",
+        )
+    }
+
+    private fun ApplicationCall.item(): Long = parameters["item"].orEmpty().toULong().toLong()
+
+    private fun JsonObject.flag(name: String): Boolean =
+        requireNotNull(getValue(name).jsonPrimitive.booleanOrNull) { "$name must be true or false" }
 
     private suspend fun ApplicationCall.receiveJson(): JsonObject = Json.parseToJsonElement(receiveText()).jsonObject
 
