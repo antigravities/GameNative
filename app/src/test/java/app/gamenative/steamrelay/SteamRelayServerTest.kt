@@ -4,6 +4,10 @@ import app.gamenative.service.handler.LeaderboardHandler
 import app.gamenative.service.handler.RichPresenceHandler
 import com.winlator.core.envvars.EnvVarRedaction
 import com.winlator.core.envvars.EnvVars
+import `in`.dragonbra.javasteam.protobufs.steamclient.SteammessagesPublishedfileSteamclient.CPublishedFile_GetDetails_Request
+import `in`.dragonbra.javasteam.protobufs.steamclient.SteammessagesPublishedfileSteamclient.CPublishedFile_GetUserFiles_Request
+import `in`.dragonbra.javasteam.protobufs.steamclient.SteammessagesPublishedfileSteamclient.CPublishedFile_QueryFiles_Request
+import `in`.dragonbra.javasteam.protobufs.steamclient.SteammessagesPublishedfileSteamclient.PublishedFileDetails
 import `in`.dragonbra.javasteam.types.KeyValue
 import java.net.HttpURLConnection
 import java.net.URL
@@ -215,9 +219,45 @@ class SteamRelayServerTest {
         override suspend fun nicknames() = mapOf(STRANGER to "Häschen", SILENT to "")
     }
 
+    private class FakeWorkshop : SteamWorkshopApi {
+        val searches = java.util.Collections.synchronizedList(mutableListOf<CPublishedFile_QueryFiles_Request>())
+        val lists = java.util.Collections.synchronizedList(mutableListOf<CPublishedFile_GetUserFiles_Request>())
+        val detailCalls = java.util.Collections.synchronizedList(mutableListOf<CPublishedFile_GetDetails_Request>())
+        val log = java.util.Collections.synchronizedList(mutableListOf<String>())
+        var brokenDownload = false
+        val item: PublishedFileDetails = PublishedFileDetails.newBuilder()
+            .setResult(1).setPublishedfileid(498624231).setCreator(STRANGER).setCreatorAppid(APP).setConsumerAppid(APP)
+            .setHcontentFile(HANDLE.toLong()).setFilename("user_levels/a.xml").setFileSize(5_000_000_000).setTitle("Höhle")
+            .setShortDescription("short").setTimeSubscribed(7).setNumCommentsPublic(-1).setLifetimeSubscriptions(9)
+            .addTags(PublishedFileDetails.Tag.newBuilder().setTag("Contest"))
+            .addTags(PublishedFileDetails.Tag.newBuilder().setTag("b").setDisplayName("B!"))
+            .addChildren(PublishedFileDetails.Child.newBuilder().setPublishedfileid(2).setSortorder(2))
+            .addChildren(PublishedFileDetails.Child.newBuilder().setPublishedfileid(1).setSortorder(1))
+            .addPreviews(PublishedFileDetails.Preview.newBuilder().setYoutubevideoid("abc").setPreviewType(1))
+            .setVoteData(PublishedFileDetails.VoteData.newBuilder().setVotesUp(3).setVotesDown(1).setScore(0.5f))
+            .build()
+
+        override fun me() = ME
+        override suspend fun search(request: CPublishedFile_QueryFiles_Request) = WorkshopItems(1, 109, "next", listOf(item)).also { searches += request }
+        override suspend fun userFiles(request: CPublishedFile_GetUserFiles_Request) = WorkshopItems(1, 0, "", emptyList()).also { lists += request }
+        override suspend fun details(request: CPublishedFile_GetDetails_Request) = WorkshopItems(1, 1, "", listOf(item)).also { detailCalls += request }
+        override suspend fun vote(itemId: Long) = WorkshopVote(up = itemId == 5L, down = false)
+        override suspend fun file(handle: Long): SharedFile {
+            log += "file ${handle.toULong()}"
+            return if (handle == HANDLE.toLong()) SharedFile(1, APP, STRANGER, "a.xml", 5, "http://x/y") else SharedFile(9, 0, 0, "", 0, "")
+        }
+        override suspend fun download(url: String, to: java.io.OutputStream) {
+            log += "download $url"
+            to.write(byteArrayOf(1, 2, 3))
+            if (brokenDownload) throw NoSteamAnswerException("cut off")
+            to.write(byteArrayOf(-1, 0))
+        }
+    }
+
     private val steam = FakeSteam()
     private val richPresence = FakeRichPresence()
     private val profiles = FakeProfiles()
+    private val workshop = FakeWorkshop()
     private val userStats = FakeUserStats()
     private val friends = FakeFriends()
     private val boards = FakeLeaderboards()
@@ -228,7 +268,7 @@ class SteamRelayServerTest {
     @Before
     fun start() {
         session = SteamRelayServer.start(APP, SteamInventoryRelay(steam, checkDelayMs = 1), SteamTicketRelay(tickets, limitRetryMs = 1, limitRetries = 2),
-            SteamLeaderboardRelay(boards, nameWaitMs = 200), SteamFriendsRelay(friends, infoWaitMs = 200), SteamUserStatsRelay(userStats), SteamRichPresenceRelay(richPresence), SteamProfileRelay(profiles), SteamRelayLog(logFile))!!
+            SteamLeaderboardRelay(boards, nameWaitMs = 200), SteamFriendsRelay(friends, infoWaitMs = 200), SteamUserStatsRelay(userStats), SteamRichPresenceRelay(richPresence), SteamProfileRelay(profiles), SteamWorkshopRelay(workshop), SteamRelayLog(logFile))!!
     }
 
     @After
@@ -296,7 +336,7 @@ class SteamRelayServerTest {
         assertEquals(
             listOf("inventory", "session-tickets", "webapi-tickets", "encrypted-tickets", "leaderboards", "personas", "friends",
                 "user-stats", "current-players", "rich-presence", "steam-levels", "nicknames",
-                "achievement-percentages", "global-stats"),
+                "achievement-percentages", "global-stats", "workshop"),
             json(request("/api/capabilities")).getValue("features").jsonArray.map { it.jsonPrimitive.content },
         )
     }
@@ -587,6 +627,86 @@ class SteamRelayServerTest {
     }
 
     @Test
+    fun `workshop searches have the game's filters`() {
+        val found = json(
+            request(
+                "/api/apps/$APP/workshop/query",
+                """{"kind":"all","queryType":12,"fileType":17,"creatorAppId":$APP,"consumerAppId":0,"cursor":"*","searchText":"höhle","matchAnyTag":true,
+                    "requiredTags":["a","b"],"excludedTags":["c"],"tagGroups":[["d","e"]],"requiredKvTags":[{"key":"k","value":"v"}],"trendDays":7,
+                    "createdFrom":5,"createdTo":6,"longDescription":true,"children":true}""",
+            ),
+        )
+        assertEquals(listOf("1", "109", "next"), listOf("result", "total", "nextCursor").map { found.text(it) })
+        val asked = workshop.searches.single()
+        assertEquals(listOf(12, 17, APP, APP, 50, 7), listOf(asked.queryType, asked.filetype, asked.creatorAppid, asked.appid, asked.numperpage, asked.days))
+        assertEquals("* höhle", "${asked.cursor} ${asked.searchText}")
+        assertEquals(listOf("a", "b") to listOf("c"), asked.requiredtagsList.toList() to asked.excludedtagsList.toList())
+        assertEquals(listOf("d", "e"), asked.taggroupsList.single().tagsList.toList())
+        assertEquals("k v", asked.requiredKvTagsList.single().let { "${it.key} ${it.value}" })
+        assertEquals(5 to 6, asked.dateRangeCreated.timestampStart to asked.dateRangeCreated.timestampEnd)
+        assertEquals(
+            listOf(false, false, true, false, false),
+            listOf(asked.matchAllTags, asked.returnShortDescription, asked.returnChildren, asked.hasDateRangeUpdated(), asked.hasPage()),
+        )
+    }
+
+    @Test
+    fun `workshop items keep everything`() {
+        val item = json(request("/api/apps/$APP/workshop/query", """{"kind":"details","ids":[498624231]}""")).getValue("items").jsonArray.single().jsonObject
+        assertEquals(listOf(498624231L), workshop.detailCalls.single().publishedfileidsList.toList())
+        assertEquals("$HANDLE", item.text("file"))
+        assertEquals("0", item.text("previewFile"))
+        assertEquals(listOf("5000000000", "Höhle", "short", "7", "3", "0.5"), listOf("fileSize", "title", "description", "added", "votesUp", "score").map { item.text(it) })
+        assertEquals("""[{"tag":"Contest","name":"Contest"},{"tag":"b","name":"B!"}]""", item.getValue("tags").toString())
+        assertEquals("[1,2]", item.getValue("children").toString())
+        assertEquals("""[{"url":"abc","fileName":"","type":1}]""", item.getValue("previews").toString())
+        assertEquals("[0,0,0,9,0,0,0,0,0,0,0,0,0]", item.getValue("stats").toString())
+    }
+
+    @Test
+    fun `workshop lists are the account's or another player's`() {
+        val path = "/api/apps/$APP/workshop/query"
+        request(path, """{"kind":"user","user":"me","list":"mysubscriptions","sort":"subscriptiondate","fileType":4294967295,"page":2}""")
+        request(path, """{"kind":"user","user":"$STRANGER"}""")
+        val (mine, other) = workshop.lists
+        assertEquals("$ME mysubscriptions subscriptiondate -1 2", "${mine.steamid} ${mine.type} ${mine.sortmethod} ${mine.filetype} ${mine.page}")
+        assertEquals("$STRANGER myfiles creationorder 0 1", "${other.steamid} ${other.type} ${other.sortmethod} ${other.filetype} ${other.page}")
+        listOf("""{"kind":"user","user":"5"}""", """{"kind":"details","ids":[]}""", """{"kind":"x"}""", "{}").forEach { assertEquals(it, 400, request(path, it).first) }
+        assertEquals(404, request("/api/apps/480/workshop/query", """{"kind":"all"}""").first)
+    }
+
+    @Test
+    fun `workshop votes`() {
+        assertEquals("""{"up":true,"down":false}""", request("/api/workshop/5/vote").second)
+        assertEquals("""{"up":false,"down":false}""", request("/api/workshop/6/vote").second)
+        assertEquals(400, request("/api/workshop/x/vote").first)
+    }
+
+    @Test
+    fun `shared files come by their handle`() {
+        assertEquals("""{"result":1,"appId":$APP,"owner":$STRANGER,"fileName":"a.xml","size":5}""", request("/api/ugc/$HANDLE").second)
+        assertEquals(listOf<Byte>(1, 2, 3, -1, 0), bytes("/api/ugc/$HANDLE/file"))
+        // steam is only asked about a file once
+        assertEquals(listOf("file $HANDLE", "download http://x/y"), workshop.log)
+        assertEquals("""{"result":9,"appId":0,"owner":0,"fileName":"","size":0}""", request("/api/ugc/123").second)
+        assertEquals(404, request("/api/ugc/123/file").first)
+    }
+
+    @Test
+    fun `a shared file that breaks off is never a whole one`() {
+        workshop.brokenDownload = true
+        val got = runCatching { bytes("/api/ugc/$HANDLE/file") }.getOrNull()
+        assertTrue("$got", got == null || got.size < 5)
+        assertEquals(200, request("/api/capabilities").first)
+    }
+
+    private fun bytes(path: String): List<Byte> {
+        val connection = URL(session.url + path).openConnection() as HttpURLConnection
+        connection.setRequestProperty("X-Hub-Key", session.key)
+        return connection.inputStream.use { it.readBytes() }.toList()
+    }
+
+    @Test
     fun `items keep their 64-bit ids`() {
         val reply = json(request("$INVENTORY/items"))
         assertEquals(1, reply.result())
@@ -746,5 +866,6 @@ class SteamRelayServerTest {
         const val TICKETS = "/api/apps/$APP"
         const val INVENTORY = "/api/apps/$APP/inventory"
         const val SHARDS = 282202064293950690uL
+        const val HANDLE = 14978044205725123072uL // doesn't fit in a signed number
     }
 }
