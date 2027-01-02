@@ -90,6 +90,7 @@ import app.gamenative.optimize.OptimizeController
 import app.gamenative.shadercache.FossilizeManager
 import app.gamenative.steamrelay.AppWorkshopMods
 import app.gamenative.steamrelay.JavaSteamWorkshopApi
+import app.gamenative.steamrelay.RelayKeyboard
 import app.gamenative.steamrelay.SteamRelayLog
 import app.gamenative.steamrelay.SteamRelayServer
 import app.gamenative.steamrelay.SteamWorkshopRelay
@@ -4836,13 +4837,16 @@ private fun setupXEnvironment(
         ) {
             // Kept with the Wine logs, when those are on.
             val relayLog = context.getExternalFilesDir(null)?.takeIf { captureLogs }?.let { File(it, "wine_logs/steam_relay.log") }
-            SteamRelayServer.start(
+            val keyboard = if (container.isOpenKeyboardOnGameRequest) RelayKeyboard() else null
+            val relay = SteamRelayServer.start(
                 ContainerUtils.extractGameIdFromContainerId(appId),
                 workshop = SteamWorkshopRelay(JavaSteamWorkshopApi(), AppWorkshopMods(context.applicationContext)),
+                keyboard = keyboard,
                 log = SteamRelayLog(relayLog),
                 cancelled = launchCancel::get,
             )
-                ?.env()?.forEach { (name, value) -> envVars.put(name, value) }
+            relay?.env()?.forEach { (name, value) -> envVars.put(name, value) }
+            if (relay != null && keyboard != null) GameKeyboardRequestWatcher.start(keyboard)
         }
         if (!bootToContainer && !testGraphics) {
             val installDir = container.drives?.let { ContainerUtils.getADrivePath(it) }?.let { File(it) }

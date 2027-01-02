@@ -276,6 +276,7 @@ class SteamRelayServerTest {
     }
 
     private val mods = FakeMods()
+    private var keyboard: RelayKeyboard? = RelayKeyboard()
     private val steam = FakeSteam()
     private val richPresence = FakeRichPresence()
     private val profiles = FakeProfiles()
@@ -290,7 +291,7 @@ class SteamRelayServerTest {
     @Before
     fun start() {
         session = SteamRelayServer.start(APP, SteamWorkshopRelay(workshop, mods), SteamInventoryRelay(steam, checkDelayMs = 1), SteamTicketRelay(tickets, limitRetryMs = 1, limitRetries = 2),
-            SteamLeaderboardRelay(boards, nameWaitMs = 200), SteamFriendsRelay(friends, infoWaitMs = 200), SteamUserStatsRelay(userStats), SteamRichPresenceRelay(richPresence), SteamProfileRelay(profiles), SteamRelayLog(logFile))!!
+            SteamLeaderboardRelay(boards, nameWaitMs = 200), SteamFriendsRelay(friends, infoWaitMs = 200), SteamUserStatsRelay(userStats), SteamRichPresenceRelay(richPresence), SteamProfileRelay(profiles), SteamRelayLog(logFile), keyboard)!!
     }
 
     @After
@@ -358,7 +359,7 @@ class SteamRelayServerTest {
         assertEquals(
             listOf("inventory", "session-tickets", "webapi-tickets", "encrypted-tickets", "leaderboards", "personas", "friends",
                 "user-stats", "current-players", "rich-presence", "steam-levels", "nicknames",
-                "achievement-percentages", "global-stats", "workshop", "workshop-votes", "workshop-subscriptions"),
+                "achievement-percentages", "global-stats", "workshop", "workshop-votes", "workshop-subscriptions", "keyboard"),
             json(request("/api/capabilities")).getValue("features").jsonArray.map { it.jsonPrimitive.content },
         )
     }
@@ -764,6 +765,51 @@ class SteamRelayServerTest {
         assertEquals("""{"result":15}""", request("$item/unsubscribe", "{}").second)
         assertEquals(setOf(498624231L) to emptySet<Long>(), mods.ticked.toSet() to mods.later.toSet())
         assertEquals(404, request("/api/apps/480/workshop/498624231/subscribe", "{}").first)
+    }
+
+    private fun asked() = runBlocking { (keyboard!!.poll() as app.gamenative.service.SteamHostKeyboardPoll.State).request }
+
+    @Test
+    fun `a game asks for a text and gets it`() {
+        val id = json(request("/api/keyboard", """{"kind":"text","inputMode":1,"lineMode":1,"maxChars":4294967295,"description":"Name?","existingText":"Jörg 🌙"}""")).text("id")
+        val prompt = asked() as app.gamenative.service.SteamHostKeyboardRequest.Modal
+        assertEquals("$id true true ${Int.MAX_VALUE} Name? Jörg 🌙", prompt.run { "$seq $isPassword $isMultiLine $maxChars $description $existingText" })
+        assertEquals("""{"state":"open"}""", request("/api/keyboard/$id").second)
+        runBlocking { keyboard!!.submitText(prompt.seq, "geheim \"ü\"") }
+        assertEquals("geheim \"ü\"", json(request("/api/keyboard/$id")).text("text"))
+        assertTrue(asked() is app.gamenative.service.SteamHostKeyboardRequest.Idle)
+        runBlocking { keyboard!!.close(prompt.seq) } // too late
+        assertEquals("submitted", json(request("/api/keyboard/$id")).text("state"))
+        assertTrue(logFile.readText(), "geheim" !in logFile.readText() && "Jörg" !in logFile.readText())
+    }
+
+    @Test
+    fun `keyboards are closed by the player, the game or a newer one`() {
+        fun open() = json(request("/api/keyboard", """{"kind":"keyboard","mode":3,"x":-1,"y":2,"width":30,"height":4}""")).text("id").toLong()
+        fun state(id: Long) = json(request("/api/keyboard/$id")).text("state")
+        val first = open()
+        assertEquals(app.gamenative.service.SteamHostKeyboardRequest.Floating(first, 3, -1, 2, 30, 4), asked())
+        val second = open()
+        assertEquals(listOf("closed", "open"), listOf(first, second).map { state(it) })
+        request("/api/keyboard/$first/dismiss", "{}") // not that one anymore
+        assertEquals("open", state(second))
+        runBlocking { keyboard!!.close(second) }
+        assertEquals("closed", state(second))
+        val third = open()
+        request("/api/keyboard/$third/dismiss", "{}")
+        assertEquals("closed", state(third))
+        assertEquals(app.gamenative.service.SteamHostKeyboardRequest.Idle(third), asked())
+        listOf("{}", """{"kind":"x"}""").forEach { assertEquals(it, 400, request("/api/keyboard", it).first) }
+    }
+
+    @Test
+    fun `without a keyboard nobody is asked`() {
+        assertEquals("1", session.env()["GBE_CLASSIC_HUB_BIG_PICTURE"])
+        keyboard = null
+        start()
+        assertEquals(null, session.env()["GBE_CLASSIC_HUB_BIG_PICTURE"])
+        assertTrue("keyboard" !in request("/api/capabilities").second)
+        assertEquals(404, request("/api/keyboard", """{"kind":"keyboard"}""").first)
     }
 
     @Test

@@ -470,6 +470,15 @@ fun GeneralTabContent(
                 state = config.steamRelay,
                 onCheckedChange = { state.config.value = config.copy(steamRelay = it) },
             )
+            if (config.steamRelay && !config.launchRealSteam) { // with real Steam it's further down
+                SettingsSwitch(
+                    colors = settingsTileColorsAlt(),
+                    title = { Text(text = stringResource(R.string.open_keyboard_on_game_request)) },
+                    subtitle = { Text(text = stringResource(R.string.open_keyboard_on_game_request_description)) },
+                    state = config.openKeyboardOnGameRequest,
+                    onCheckedChange = { state.config.value = config.copy(openKeyboardOnGameRequest = it) },
+                )
+            }
         }
         SettingsSwitch(
             colors = settingsTileColorsAlt(),
