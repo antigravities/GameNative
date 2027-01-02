@@ -1371,8 +1371,8 @@ fun XServerScreen(
             if (anchor.windowToken != null) {
                 val show = {
                     if (PrefManager.usageAnalyticsEnabled) PostHog.capture(event = analyticsEvent)
-                    // The receiver is an editor: it gives the IME an EditorInfo (a plain text field), without
-                    // which the keyboard opens in raw key mode and hides its language switch.
+                    // The receiver is an editor: it gives the IME an EditorInfo (no autocorrect, no buffering),
+                    // without which the keyboard opens in raw key mode.
                     ui.imeInputReceiver?.showKeyboard() ?: imm.toggleSoftInput(InputMethodManager.SHOW_FORCED, 0)
                 }
                 if (Build.VERSION.SDK_INT > 29) {

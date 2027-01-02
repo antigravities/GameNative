@@ -44,9 +44,11 @@ class IMEInputReceiver(
         }
 
         Timber.d("IMEInputReceiver: onCreateInputConnection called!")
-        // A plain text field (not a password): keeps suggestions off but lets the IME show its
-        // language switch, which password fields deliberately hide.
+        // Games need each key right away. Keyboards ignore NO_SUGGESTIONS in a plain text field: they
+        // hold a word back until it's finished and autocorrect it. They don't in a visible password
+        // field, though some hide their language switch there.
         outAttrs.inputType = EditorInfo.TYPE_CLASS_TEXT or
+                             EditorInfo.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or
                              EditorInfo.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN or 
                               EditorInfo.IME_FLAG_NO_EXTRACT_UI or
