@@ -1,3 +1,3 @@
-gbe_fork-hub-20270102c.txz contains steamclient.dll and steamclient64.dll, built from
-https://github.com/antigravities/gbe_fork-hub at tag hub-20270102c.
+gbe_fork-hub-20270102d.txz contains steamclient.dll and steamclient64.dll, built from
+https://github.com/antigravities/gbe_fork-hub at tag hub-20270102d.
 How to build them: tools/win7-clangcl/README.md in that repo. License: LGPL 3.0, see LICENSE.
