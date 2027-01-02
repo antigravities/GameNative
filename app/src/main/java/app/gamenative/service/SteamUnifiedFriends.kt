@@ -6,6 +6,8 @@ import `in`.dragonbra.javasteam.protobufs.steamclient.SteammessagesPlayerSteamcl
 import `in`.dragonbra.javasteam.rpc.service.Player
 import `in`.dragonbra.javasteam.steam.handlers.steamunifiedmessages.SteamUnifiedMessages
 import `in`.dragonbra.javasteam.steam.steamclient.AsyncJobFailedException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import timber.log.Timber
 
 // TODO this class has a single method, it could be merged into SteamService.kt
@@ -70,5 +72,30 @@ class SteamUnifiedFriends(service: SteamService) : AutoCloseable {
         }
 
         return list
+    }
+
+    /**
+     * Minutes [steamID] has played [appId] in total, on every device. Null when the request fails or Steam
+     * doesn't list the game for them, like one that's only borrowed from the family.
+     */
+    suspend fun getPlaytimeMinutes(steamID: Long, appId: Int): Int? {
+        val request = SteammessagesPlayerSteamclient.CPlayer_GetOwnedGames_Request.newBuilder().apply {
+            steamid = steamID
+            includePlayedFreeGames = true
+            includeFreeSub = true
+            addAppidsFilter(appId)
+        }.build()
+
+        val result = try {
+            player?.getOwnedGames(request)?.await()
+        } catch (e: Exception) {
+            // Running out of time looks like a cancellation here, so only pass on a real one
+            currentCoroutineContext().ensureActive()
+            Timber.w(e, "Unable to get the playtime of appId=%d", appId)
+            return null
+        }
+
+        if (result?.result != EResult.OK) return null
+        return result.body.gamesList.firstOrNull { it.appid == appId }?.playtimeForever
     }
 }

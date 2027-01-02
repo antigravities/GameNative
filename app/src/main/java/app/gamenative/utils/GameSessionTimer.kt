@@ -1,7 +1,16 @@
 package app.gamenative.utils
 
 import android.os.SystemClock
+import androidx.annotation.VisibleForTesting
 import app.gamenative.PrefManager
+import app.gamenative.data.GameSource
+import app.gamenative.service.SteamService
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * Tracks how long the user has actively been in a game, excluding time while the emulated
@@ -9,7 +18,8 @@ import app.gamenative.PrefManager
  *
  * Two figures are exposed:
  *  - [currentSessionMs] — active time for the current launch.
- *  - [totalMs] — lifetime active time, i.e. the persisted total plus the current session.
+ *  - [totalMs] — lifetime active time, i.e. the persisted total plus the current session. For a
+ *    Steam game, Steam's total replaces the persisted one, so time played on other devices counts.
  *
  * Time is measured with [SystemClock.elapsedRealtime] (a monotonic clock that keeps ticking
  * while the device is awake but is immune to wall-clock/date changes). We bank elapsed time
@@ -27,11 +37,18 @@ object GameSessionTimer {
     // elapsedRealtime() captured when the game last resumed; 0L means "currently suspended".
     private var runningSince = 0L
 
-    // Lifetime total persisted before this session started; current session is added on top.
+    // Lifetime total from before this session started; current session is added on top.
     private var totalBaseMs = 0L
 
     // The per-game id (e.g. "STEAM_440") this session is tracking; null when no session is active.
     private var activeAppId: String? = null
+
+    private const val STEAM_TOTAL_ATTEMPTS = 3
+    private const val STEAM_TOTAL_RETRY_MS = 10_000L
+
+    @VisibleForTesting
+    internal var scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var steamTotalJob: Job? = null
 
     /**
      * Begin tracking a new session for [appId]. Assumes the game is running on start. A no-op when that game's
@@ -45,6 +62,28 @@ object GameSessionTimer {
         totalBaseMs = PrefManager.getGameTotalPlaytimeMs(appId)
         accumulatedMs = 0L
         runningSince = SystemClock.elapsedRealtime()
+        if (ContainerUtils.extractGameSourceFromContainerId(appId) == GameSource.STEAM) {
+            steamTotalJob = scope.launch { loadSteamTotal(appId) }
+        }
+    }
+
+    /**
+     * Replaces the persisted total with Steam's. Only asked for at the start: later on, Steam may already count
+     * part of this session, which is added on top here. Without an answer the persisted total stays.
+     */
+    private suspend fun loadSteamTotal(appId: String) {
+        val steamAppId = ContainerUtils.extractGameIdFromContainerId(appId)
+        repeat(STEAM_TOTAL_ATTEMPTS) { attempt ->
+            if (attempt > 0) delay(STEAM_TOTAL_RETRY_MS)
+            val minutes = SteamService.getPlaytimeMinutes(steamAppId) ?: return@repeat
+            setTotalBase(appId, minutes * 60_000L)
+            return
+        }
+    }
+
+    @Synchronized
+    private fun setTotalBase(appId: String, ms: Long) {
+        if (appId == activeAppId) totalBaseMs = ms
     }
 
     /** Game suspended: bank the elapsed active time and stop the clock. Idempotent. */
@@ -76,6 +115,8 @@ object GameSessionTimer {
     /** Persist the lifetime total and reset. Safe to call when no session is active. */
     @Synchronized
     fun endSession() {
+        steamTotalJob?.cancel()
+        steamTotalJob = null
         activeAppId?.let { PrefManager.setGameTotalPlaytimeMs(it, totalMs()) }
         accumulatedMs = 0L
         runningSince = 0L

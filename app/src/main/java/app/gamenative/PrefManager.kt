@@ -1683,6 +1683,7 @@ object PrefManager {
         }
 
     // Per-game lifetime active play time (ms), keyed by the stable game id (e.g. "STEAM_440").
+    // For Steam games it's Steam's last known total plus what was played here since.
     // A parameterized key, so these are functions rather than a single property. Survives
     // reinstalls into a new container because the key is the game id, not the container instance.
     private fun gameTotalPlaytimeKey(appId: String) = longPreferencesKey("playtime_total_$appId")

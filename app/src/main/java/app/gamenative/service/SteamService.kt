@@ -4052,6 +4052,12 @@ class SteamService : Service(), IChallengeUrlChanged {
             instance?._unifiedFriends?.getOwnedGamesOrNull(friendID)
         }
 
+        /** The user's total playtime of [appId] on Steam, or null when Steam can't tell. */
+        suspend fun getPlaytimeMinutes(appId: Int): Int? = withContext(Dispatchers.IO) {
+            val steamId = userSteamId ?: return@withContext null
+            instance?._unifiedFriends?.getPlaytimeMinutes(steamId.convertToUInt64(), appId)
+        }
+
         // Add helper to detect if any downloads or cloud sync are in progress
         fun hasActiveOperations(): Boolean {
             val anySyncInProgress = syncInProgressApps.values.any { it.get() }
